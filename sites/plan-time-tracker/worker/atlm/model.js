@@ -1143,25 +1143,41 @@ const V4_SLUG = { ...V4_TASK_KEY, pattern: '^[a-z0-9][a-z0-9._:-]*$' };
 
 const V4_LEARNING_KINDS = ['TOOLING', 'RUNTIME', 'DATA_MODEL', 'OTHER'];
 
-const V4_OPERATION_ENUMS = {
-  action: ['READ', 'WRITE'],
-  work: ['USE', 'MODIFY', 'ADD'],
-  contractState: ['KNOWN', 'PARTIAL', 'UNKNOWN'],
-  retryPolicy: ['NOT_REQUIRED', 'EXISTING', 'IMPLEMENT', 'UNKNOWN'],
-  idempotency: ['NOT_APPLICABLE', 'EXISTING', 'IMPLEMENT', 'UNKNOWN'],
-  recovery: ['NOT_REQUIRED', 'EXISTING', 'IMPLEMENT', 'UNKNOWN'],
-  authType: ['NONE', 'API_KEY', 'OAUTH2', 'SERVICE_ACCOUNT', 'OTHER', 'UNKNOWN'],
-  accessState: ['AVAILABLE', 'MISSING', 'UNKNOWN', 'NOT_REQUIRED'],
+const V4_OPERATION_FIELDS = {
+  action: {
+    enum: ['READ', 'WRITE'],
+    description: 'READ получает данные без изменения состояния. WRITE изменяет состояние, в том числе через GET с побочным эффектом.',
+  },
+  work: {
+    enum: ['USE', 'MODIFY', 'ADD'],
+    description: 'USE использует готовую операцию, MODIFY меняет её поведение, ADD добавляет новую операцию.',
+  },
+  contractState: { enum: ['KNOWN', 'PARTIAL', 'UNKNOWN'] },
+  retryPolicy: { enum: ['NOT_REQUIRED', 'EXISTING', 'IMPLEMENT', 'UNKNOWN'] },
+  idempotency: { enum: ['NOT_APPLICABLE', 'EXISTING', 'IMPLEMENT', 'UNKNOWN'] },
+  recovery: { enum: ['NOT_REQUIRED', 'EXISTING', 'IMPLEMENT', 'UNKNOWN'] },
+  authType: { enum: ['NONE', 'API_KEY', 'OAUTH2', 'SERVICE_ACCOUNT', 'OTHER', 'UNKNOWN'] },
+  accessState: { enum: ['AVAILABLE', 'MISSING', 'UNKNOWN', 'NOT_REQUIRED'] },
 };
+
+const V4_OPERATION_ENUMS = Object.fromEntries(
+  Object.entries(V4_OPERATION_FIELDS).map(([field, schema]) => [field, schema.enum]),
+);
 
 const V4_OPERATION = V4_TASK_ITEM({
   id: V4_SLUG,
   description: V4_TASK_TEXT,
-  evidence: V4_TASK_TEXT,
-  ...Object.fromEntries(
-    Object.entries(V4_OPERATION_ENUMS).map(([key, values]) => [key, { enum: values }]),
-  ),
-  verificationScenarioIds: { ...V4_TASK_LIST(V4_TASK_KEY), minItems: 1, uniqueItems: true },
+  evidence: {
+    ...V4_TASK_TEXT,
+    description: 'Укажите источник и факт, подтверждающий результат операции, её action и work.',
+  },
+  ...V4_OPERATION_FIELDS,
+  verificationScenarioIds: {
+    ...V4_TASK_LIST(V4_TASK_KEY),
+    minItems: 1,
+    uniqueItems: true,
+    description: 'ID сценариев из verificationScenarios, которые проверяют именно результат этой операции.',
+  },
 });
 
 const V4_BOUNDARY = V4_TASK_ITEM({
@@ -1170,13 +1186,17 @@ const V4_BOUNDARY = V4_TASK_ITEM({
   contractControl: { enum: ['OWNED', 'FOREIGN'] },
   role: { enum: ['API', 'SERVICE', 'DATASTORE', 'QUEUE', 'SDK', 'PLATFORM'] },
   evidence: V4_TASK_TEXT,
-  operations: { ...V4_TASK_LIST(V4_OPERATION), minItems: 1 },
+  operations: {
+    ...V4_TASK_LIST(V4_OPERATION),
+    minItems: 1,
+    description: 'Сверьте ветки плана и критерии приёмки. Каждая запись описывает одно отдельно проверяемое поведение на этой границе. Сохранение и отдельное чтение результата дают WRITE и READ. Чтение внутри атомарной записи входит в WRITE. Повторы одного поведения учитывайте один раз.',
+  },
 });
 
 const V4_TASK_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  description: 'agent-task-v4. См. assess-task/references/features.md.',
+  description: 'agent-task-v4. Для исходного прогноза используйте требования, код и проверки, доступные до первого StartPlan. В evidence укажите конкретные основания, для допустимых неизвестных заполните unknownReasons.',
   required: [
     'schemaVersion',
     'workUnits',
@@ -1233,7 +1253,10 @@ const V4_TASK_SCHEMA = {
         evidence: V4_TASK_TEXT,
       }),
     ),
-    systemBoundaries: V4_TASK_LIST(V4_BOUNDARY),
+    systemBoundaries: {
+      ...V4_TASK_LIST(V4_BOUNDARY),
+      description: 'Одна граница на независимо управляемый контракт. Укажите источник для каждой границы или основание для пустого списка.',
+    },
     migrationEntities: V4_TASK_LIST(V4_TASK_ITEM({ key: V4_TASK_KEY, evidence: V4_TASK_TEXT })),
     dataVolumeBand: { enum: ['NONE', 'LE_1K', 'LE_100K', 'LE_10M', 'GT_10M', 'UNKNOWN'] },
     requirementsUncertainty: { type: 'integer', minimum: 0, maximum: 3 },
@@ -1251,7 +1274,10 @@ const V4_TASK_SCHEMA = {
     requiredReviewPasses: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
     environmentReadiness: { enum: ['READY', 'SETUP_KNOWN', 'BLOCKED', 'UNKNOWN'] },
     accessReadiness: { enum: ['AVAILABLE', 'MISSING', 'UNKNOWN'] },
-    deploymentTargets: V4_TASK_LIST(V4_TASK_ITEM({ key: V4_TASK_KEY, evidence: V4_TASK_TEXT })),
+    deploymentTargets: {
+      ...V4_TASK_LIST(V4_TASK_ITEM({ key: V4_TASK_KEY, evidence: V4_TASK_TEXT })),
+      description: 'Цели развёртывания в принятом объёме плана. Для условного выпуска зафиксируйте допущение или зависимость в оценке. Каждую операцию публикации подтверждайте отдельно.',
+    },
     execution: V4_TASK_ITEM({
       mode: { enum: ['AI_AGENT', 'HUMAN', 'HYBRID'] },
       modelId: { type: ['string', 'null'], minLength: 1, maxLength: 128 },

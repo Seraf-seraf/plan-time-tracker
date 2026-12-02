@@ -85,10 +85,15 @@ test('the MCP reference matches the public tool inventory and the advertised tas
       assert.ok(features.includes('`' + field + '`'), field);
     }
     assert.deepEqual(props.execution.properties.environmentId.enum, ['local', 'cloud_workspace']);
-    assert.deepEqual(
-      props.systemBoundaries.items.properties.operations.items.properties.action.enum,
-      ['READ', 'WRITE'],
-    );
+    const operations = props.systemBoundaries.items.properties.operations;
+    const fields = operations.items.properties;
+    assert.deepEqual(fields.action.enum, ['READ', 'WRITE']);
+    assert.match(operations.description, /проверяем/u);
+    for (const field of ['action', 'work', 'evidence', 'verificationScenarioIds']) {
+      assert.ok(fields[field].description?.trim(), field);
+    }
+    const savedEstimate = listing.find((tool) => tool.name === 'GetSavedEstimate');
+    assert.match(savedEstimate.description, /assessmentReadiness\.operations/u);
   } finally {
     c.close();
   }
@@ -230,21 +235,22 @@ test('the documented transfer code forwards complete parts, rejects truncation a
   assert.deepEqual(await sendPart('SaveDatasetRevision', save, '/private/annotations.json', file, 0), uploadReceipt);
 });
 
-for (const withBoundary of [false, true]) {
-  test('the documented request saves, reads and freezes an estimate '
-    + (withBoundary ? 'with an operation' : 'with no system boundaries'), async () => {
+const examplePlans = [...assessmentExamples.matchAll(/^```text\n([\s\S]*?)^```/gm)]
+  .map((match) => match[1].trimEnd());
+const [trackerTask, dateTask, saveRequest] = [...assessmentExamples.matchAll(/```json\s*([\s\S]*?)```/g)]
+  .map((match) => JSON.parse(match[1]));
+
+for (const [label, planText, agentTask, expectedOperations] of [
+  ['with separate save and read operations', examplePlans[0], trackerTask, { readCount: 1, writeCount: 1, writeRatio: 0.5 }],
+  ['with no system boundaries', examplePlans[1], dateTask, { readCount: 0, writeCount: 0, writeRatio: 0 }],
+]) {
+  test('the documented request saves, reads and freezes an estimate ' + label, async () => {
     const c = context();
     try {
-      const [agentTask, boundary, request] = [...assessmentExamples.matchAll(/```json\s*([\s\S]*?)```/g)]
-        .map((match) => JSON.parse(match[1]));
-      if (withBoundary) {
-        agentTask.systemBoundaries = [boundary];
-        delete agentTask.evidence.systemBoundaries;
-      }
       await ok(c, 'CreatePlan', {
         planId: PLAN,
         title: 'Документированный пример',
-        planText: '# План\n\n## Этап 1. Проверить\nСохранить и прочитать оценку.',
+        planText,
         planCreatedAt: { precision: 'dateOnly', on: '2026-11-11', timeZone: 'UTC' },
       });
       const { currentRequirementsDigest: expectedRequirementsDigest } =
@@ -254,17 +260,22 @@ for (const withBoundary of [false, true]) {
       });
       assert.equal(preview.status, 'UNAVAILABLE');
 
+      const request = structuredClone(saveRequest);
       const { assessmentId } = request.payload;
       Object.assign(request.payload, { planId: PLAN, expectedRequirementsDigest });
       request.payload.context.agentTask = agentTask;
-      await invoke(c, 'SaveTaskAssessment', request);
+      const receipt = await invoke(c, 'SaveTaskAssessment', request);
+      assert.equal(receipt.result.assessmentId, assessmentId);
+      assert.equal(receipt.result.revision, 1);
       const saved = await invoke(c, 'GetTaskAssessment', { planId: PLAN, assessmentId });
       assert.deepEqual(saved.assessment.context.agentTask, agentTask);
-      assert.equal(saved.revision, 1);
+      assert.equal(saved.assessmentId, assessmentId);
+      assert.equal(saved.revision, receipt.result.revision);
       assert.equal(saved.assessmentReadiness.status, 'READY');
 
       const planned = await invoke(c, 'GetSavedEstimate', { planId: PLAN });
       assert.equal(planned.assessmentReadiness.status, 'READY');
+      assert.deepEqual(planned.assessmentReadiness.operations, expectedOperations);
       await ok(c, 'StartPlan', { planId: PLAN }, 0);
       const frozen = await invoke(c, 'GetSavedEstimate', { planId: PLAN });
       assert.equal(frozen.source, 'FROZEN_INPUT');
@@ -273,3 +284,16 @@ for (const withBoundary of [false, true]) {
     }
   });
 }
+
+test('the tracker example links each operation to the acceptance check for its result', () => {
+  const [boundary] = trackerTask.systemBoundaries;
+  for (const [action, tool] of [['WRITE', 'SaveTaskAssessment'], ['READ', 'GetTaskAssessment']]) {
+    const operation = boundary.operations.find((item) => item.action === action);
+    const checks = trackerTask.verificationScenarios.filter((scenario) =>
+      operation.verificationScenarioIds.includes(scenario.id));
+    assert.ok(checks.some((scenario) => scenario.description.includes(tool)), tool);
+    assert.equal(operation.work, 'USE');
+    assert.equal(operation.authType, 'OTHER');
+    assert.equal(operation.accessState, 'AVAILABLE');
+  }
+});

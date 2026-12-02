@@ -1,4 +1,4 @@
-const TRACKER_VERSION = '0.12.2';
+const TRACKER_VERSION = '0.12.3';
 
 const BODY_LIMIT = 128 * 1024;
 
