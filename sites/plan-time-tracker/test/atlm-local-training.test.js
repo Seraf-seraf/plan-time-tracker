@@ -293,6 +293,45 @@ test('v4 fits teacher time corrections and actual features on the entire eligibl
   assert.deepEqual(evaluation.rowDecisions.map(({ role }) => role), [...fitRows.map(() => 'FIT'), 'EXCLUDED']);
 });
 
+test('v4 CLI preserves the roster and identifies each Ridge configuration', (t) => {
+  const directory = temporary(t);
+  const dataset = teacherReviewFixture();
+  const defaults = { recipeId: ATLM_TEACHER_RECIPE_ID_V4 };
+  const legacy = inputFiles(directory, 'legacy', dataset, defaults);
+  const explicit = inputFiles(directory, 'explicit', dataset, { ...defaults, ridgeLambda: 1 });
+  const configured = inputFiles(directory, 'configured', dataset, { ...defaults, ridgeLambda: 10 });
+  const readBundle = (files, name) => {
+    const outputDir = path.join(directory, name);
+    run(files, outputDir, 0);
+    return readJson(outputDir, 'registration.bundle.json');
+  };
+  const baseline = readBundle(legacy, 'legacy');
+  const control = readBundle(explicit, 'explicit');
+  const candidate = readBundle(configured, 'configured');
+  const ridge = candidate.artifact.candidates.ridge.artifact;
+  const baselineRidge = baseline.artifact.candidates.ridge.artifact;
+  assert.deepEqual(control.artifact, baseline.artifact);
+  assert.equal(baselineRidge.lambda, 1);
+  assert.equal(ridge.lambda, 10);
+  assert.notDeepEqual(ridge.coefficients, baselineRidge.coefficients);
+  assert.deepEqual(ridge.preprocessor, baselineRidge.preprocessor);
+  assert.deepEqual(ridge.manifest, baselineRidge.manifest);
+  assert.deepEqual(candidate.provenance.fitRowIds, baseline.provenance.fitRowIds);
+  assert.deepEqual(candidate.provenance.configuration, configured.recipe);
+  assert.notEqual(candidate.provenance.recipeDigest, control.provenance.recipeDigest);
+  const outputDir = path.join(directory, 'configured');
+  assert.notEqual(readJson(outputDir, 'run.json').input.recipeDigest,
+    readJson(path.join(directory, 'explicit'), 'run.json').input.recipeDigest);
+  assert.equal(run(configured, outputDir, 0).progress[0].stage, 'REUSED');
+  assert.equal(run(explicit, outputDir, 1).result.reason, 'OUTPUT_DIR_CONFLICT');
+  assert.deepEqual(readJson(outputDir, 'registration.bundle.json'), candidate);
+
+  const overflow = inputFiles(directory, 'overflow', dataset, { ...defaults, ridgeLambda: Number.MAX_VALUE });
+  const failedDir = path.join(directory, 'overflow');
+  assert.equal(run(overflow, failedDir, 1).result.reason, 'NUMERICAL_FAILURE');
+  assert.equal(existsSync(failedDir), false);
+});
+
 test('CLI rejects pairing a v4 export or recipe with its legacy counterpart', (t) => {
   const directory = temporary(t);
   const v3WithV4Data = inputFiles(directory, 'legacy-recipe', teacherReviewFixture(), {

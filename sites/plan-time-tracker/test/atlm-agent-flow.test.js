@@ -280,15 +280,27 @@ async function exerciseTeacherFlow(t, protocolVersion) {
   }
 
   const recipePath = join(directory, 'recipe.json');
+  const ridgeLambda = reviewed ? 10 : 1;
   await writeFile(recipePath, JSON.stringify({ schemaVersion: 1, recipeId: 'atlm-teacher-hybrid-v' + protocolVersion,
-    datasetRevisionId, datasetDigest, selection: { mode: 'ALL_ELIGIBLE' } }));
+    datasetRevisionId, datasetDigest, selection: { mode: 'ALL_ELIGIBLE' },
+    ...(reviewed ? { ridgeLambda } : {}) }));
   const result = cli('train-atlm.mjs', ['--dataset', datasetPath, '--recipe', recipePath, '--out', join(directory, 'fit')]);
   assert.equal(result.status, 'READY');
   const bundle = JSON.parse(await readFile(result.registrationPath, 'utf8'));
   assert.equal(bundle.artifact.n, actualByPlan.size);
+  assert.equal(bundle.artifact.candidates.ridge.artifact.lambda, ridgeLambda);
   assert.deepEqual(bundle.provenance.fitRowIds, bundle.provenance.selectedRowIds);
   assert.equal(bundle.evaluation.protocolVersion, protocolVersion);
   assert.deepEqual(bundle.evaluation.modes, {});
+  if (reviewed) {
+    const damaged = structuredClone(bundle);
+    damaged.artifact.candidates.ridge.artifact.lambda = 0;
+    const damagedPath = join(directory, 'damaged-ridge.json');
+    await writeFile(damagedPath, JSON.stringify(damaged));
+    const damagedArgs = await upload(c, modelTool, { datasetRevisionId }, damagedPath);
+    const rejected = await commit(c, modelTool, damagedArgs);
+    assert.equal(rejected.structuredContent.details.reason, 'INVALID_BUNDLE_ARTIFACT');
+  }
   const unsupportedPath = join(directory, 'unsupported-bundle.json');
   await writeFile(unsupportedPath, JSON.stringify({ ...bundle, schemaVersion: bundle.schemaVersion + 1 }));
   const unsupportedArgs = await upload(c, modelTool, { datasetRevisionId }, unsupportedPath);
@@ -338,6 +350,7 @@ async function exerciseTeacherFlow(t, protocolVersion) {
   const issued = await savedForecast(c, planned);
   assert.equal(issued.status, 'AVAILABLE');
   assert.equal(issued.modelRevisionId, modelRevisionId);
+  assert.equal(issued.pointEngine, 'RIDGE');
   assert.notEqual(issued.pointMs, original.pointMs);
   assert.deepEqual(await savedForecast(c, oldPlanId), original);
   const step = (await tool(c, 'GetPlanProgress', { planId: planned })).steps[0];

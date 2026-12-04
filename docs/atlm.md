@@ -45,11 +45,12 @@ Bayesian использует normal-inverse-gamma и прогнозное ра�
   "recipeId": "atlm-teacher-hybrid-v4",
   "datasetRevisionId": "ID из GetDatasetRevision",
   "datasetDigest": "sha256:SHA-256 исходных байтов",
+  "ridgeLambda": 1,
   "selection": { "mode": "ALL_ELIGIBLE" }
 }
 ```
 
-В v4 `ALL_ELIGIBLE` — единственный режим. Одинаковые исходные файлы и версия тренера воспроизводят состав и результат.
+В v4 `ALL_ELIGIBLE` — единственный режим. Одинаковые исходные файлы и версия тренера воспроизводят состав и результат. Поле `ridgeLambda` задаёт регуляризацию Ridge и принимает положительное конечное число. При отсутствии поля действует λ = 1.
 
 ```sh
 cd sites/plan-time-tracker

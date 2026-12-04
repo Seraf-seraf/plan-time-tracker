@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import {
+  ATLM_DEFAULT_RIDGE_LAMBDA,
   ATLM_INTERNAL_REPLAY,
   ATLM_MAX_ROWS,
   ATLM_METHOD,
@@ -189,7 +190,12 @@ async function trainFitOnly(fitRows, protocol, recipe, input, codeRef) {
   progress('ROSTER', { selectedCount: selectedRowIds.length, fitCount: fitRows.length });
   const fitReference = await atlmTeacherFitReference(fitRows);
   progress('FIT', { sampleCount: fitRows.length });
-  const fit = await fitHybridAtlm(fitRows, { cutoff: trainCutoff });
+  const ridgeLambda = recipe.ridgeLambda ?? ATLM_DEFAULT_RIDGE_LAMBDA;
+  const candidates = await atlmFitCandidates(fitRows, { ridgeLambda });
+  if (Object.hasOwn(recipe, 'ridgeLambda') && candidates.ridge.reason === 'NUMERICAL_FAILURE') {
+    throw appError('NUMERICAL_FAILURE', 'Ridge fit failed numerically at the configured ridgeLambda.', { ridgeLambda });
+  }
+  const fit = await fitHybridAtlm(fitRows, { cutoff: trainCutoff, candidates });
   assertFitRoster(fit.artifact, fitReference, trainCutoff);
   const evaluation = {
     schemaVersion: 1, protocolVersion,

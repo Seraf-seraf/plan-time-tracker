@@ -1,6 +1,7 @@
 import {
   ATLM_FEATURE_VERSION,
   atlmUnavailableInterval,
+  isAtlmRidgeLambda,
   isNonnegativeSafeInteger,
   normalizeAgentTask,
   predictAtlm,
@@ -310,11 +311,13 @@ function parseAtlmTeacherRecipe(recipe, datasetRevisionId, datasetDigest) {
   const protocolVersion = atlmTeacherProtocolVersion(recipe);
   const planBased = protocolVersion === ATLM_TEACHER_PROTOCOL_V2;
   const fitOnly = atlmTeacherFitOnlyProtocol(protocolVersion);
+  const hasRidgeLambda = isPlainRecord(recipe) && Object.hasOwn(recipe, 'ridgeLambda');
   const useField = planBased ? 'backtestUse' : 'holdoutUse';
   const noteField = planBased ? 'backtestUseNote' : 'holdoutUseNote';
   if (!hasExactFields(recipe, [
     'schemaVersion', 'recipeId', 'datasetRevisionId', 'datasetDigest', 'selection',
     ...(fitOnly ? [] : [useField, noteField]),
+    ...(hasRidgeLambda && protocolVersion === ATLM_TEACHER_PROTOCOL_V4 ? ['ridgeLambda'] : []),
   ]) || recipe.schemaVersion !== ATLM_DATASET_VERSION
     || (protocolVersion === ATLM_TEACHER_TRAINER_VERSION && recipe.recipeId !== ATLM_TEACHER_RECIPE_ID)
     || !validId(recipe.datasetRevisionId) || !isSnapshotDigest(recipe.datasetDigest)
@@ -323,6 +326,9 @@ function parseAtlmTeacherRecipe(recipe, datasetRevisionId, datasetDigest) {
     if (fitOnly) throw recipeError('INVALID_RECIPE', 'Invalid recipe version or fields.');
     const declaration = planBased ? 'backtest' : 'holdout';
     throw recipeError('INVALID_RECIPE', `Invalid recipe version, fields, or ${declaration} declaration.`);
+  }
+  if (hasRidgeLambda && !isAtlmRidgeLambda(recipe.ridgeLambda)) {
+    throw recipeError('INVALID_RECIPE', 'ridgeLambda must be a positive finite number.');
   }
   if (recipe.datasetRevisionId !== datasetRevisionId) {
     throw recipeError('DATASET_REVISION_MISMATCH', 'Recipe dataset identity differs from the export.');

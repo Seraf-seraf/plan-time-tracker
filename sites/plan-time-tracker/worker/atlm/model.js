@@ -22,7 +22,11 @@ const ATLM_OLS_METHOD = ATLM_METHOD;
 
 const ATLM_RIDGE_METHOD = Object.freeze({ id: 'atlm-ridge', version: '1' });
 
-const ATLM_RIDGE_LAMBDA = 1;
+const ATLM_DEFAULT_RIDGE_LAMBDA = 1;
+
+function isAtlmRidgeLambda(value) {
+  return Number.isFinite(value) && value > 0;
+}
 
 const ATLM_MS_PER_MINUTE = 60000;
 
@@ -198,8 +202,8 @@ function predictAtlmOls(artifact, features) {
     : atlmUnavailable('INVALID_ARTIFACT');
 }
 
-async function fitAtlmRidge(rows) {
-  return fitAtlmV4Regression(rows, 'RIDGE');
+async function fitAtlmRidge(rows, options) {
+  return fitAtlmV4Regression(rows, 'RIDGE', options);
 }
 
 function predictAtlmRidge(artifact, features) {
@@ -350,7 +354,7 @@ function selectHybridEvaluationCases(journal, options = {}) {
   };
 }
 
-async function atlmFitCandidates(rows) {
+async function atlmFitCandidates(rows, options) {
   if (rows.length < 2)
     return {
       ols: atlmUnavailable('INSUFFICIENT_DATA', { sampleCount: rows.length }),
@@ -359,7 +363,7 @@ async function atlmFitCandidates(rows) {
     };
   return {
     ols: await fitAtlmV4Regression(rows, 'OLS'),
-    ridge: await fitAtlmV4Regression(rows, 'RIDGE'),
+    ridge: await fitAtlmRidge(rows, options),
     bayesian: await fitAtlmBayesian(rows),
   };
 }
@@ -1872,9 +1876,11 @@ function encodeAtlmV4Features(features, manifest) {
     : atlmUnavailable('INVALID_FEATURES');
 }
 
-async function fitAtlmV4Regression(rows, engine) {
+async function fitAtlmV4Regression(rows, engine, { ridgeLambda = ATLM_DEFAULT_RIDGE_LAMBDA } = {}) {
   if (!Array.isArray(rows) || !['OLS', 'RIDGE'].includes(engine))
     return atlmUnavailable('INVALID_DATASET');
+  if (engine === 'RIDGE' && !isAtlmRidgeLambda(ridgeLambda))
+    return atlmUnavailable('INVALID_RIDGE_LAMBDA');
   if (rows.length > ATLM_MAX_ROWS)
     return atlmUnavailable('DATASET_LIMIT_REACHED', {
       sampleCount: rows.length,
@@ -1921,12 +1927,15 @@ async function fitAtlmV4Regression(rows, engine) {
   if (engine === 'OLS' && raw.rank !== p)
     return atlmUnavailable('RANK_DEFICIENT', { sampleCount: n, p, rank: raw.rank });
   let solved = raw;
-  if (engine === 'RIDGE') {
+  if (engine === 'RIDGE' && p > 1) {
+    const penaltyWeight = Math.sqrt(n * ridgeLambda);
+    if (!Number.isFinite(penaltyWeight))
+      return atlmUnavailable('NUMERICAL_FAILURE', { sampleCount: n, p });
     const augmented = matrix.slice(),
       response = target.slice();
     for (let j = 1; j < p; j++) {
       const penalty = Array(p).fill(0);
-      penalty[j] = Math.sqrt(n * ATLM_RIDGE_LAMBDA);
+      penalty[j] = penaltyWeight;
       augmented.push(penalty);
       response.push(0);
     }
@@ -1945,7 +1954,7 @@ async function fitAtlmV4Regression(rows, engine) {
     preprocessor: preprocessor.manifest,
     coefficients: solved.coefficients,
     targetTransform: 'log1p-minutes-v1',
-    lambda: engine === 'RIDGE' ? ATLM_RIDGE_LAMBDA : null,
+    lambda: engine === 'RIDGE' ? ridgeLambda : null,
     manifest: sorted.map(({ sampleId, planId }) => ({ sampleId, planId })),
     datasetDigest: 'sha256:' + (await hashCommandInput(sorted)),
   });
@@ -1982,7 +1991,7 @@ function atlmV4RegressionArtifactValid(artifact) {
     artifact.rank < 1 ||
     artifact.rank > Math.min(artifact.n, artifact.p) ||
     (artifact.kind === 'OLS' && (artifact.rank !== artifact.p || artifact.lambda !== null)) ||
-    (artifact.kind === 'RIDGE' && artifact.lambda !== ATLM_RIDGE_LAMBDA) ||
+    (artifact.kind === 'RIDGE' && !isAtlmRidgeLambda(artifact.lambda)) ||
     !atlmManifestValid(artifact.manifest, artifact.n) ||
     !isSnapshotDigest(artifact.datasetDigest) ||
     !Array.isArray(artifact.coefficients) ||
@@ -2984,6 +2993,7 @@ function validateAssessmentValue(value, schema, path = 'input', depth = 0) {
 }
 
 export {
+  ATLM_DEFAULT_RIDGE_LAMBDA,
   AGENT_TASK_SCHEMA,
   ATLM_FEATURE_VERSION,
   ATLM_INTERNAL_REPLAY,
@@ -3016,6 +3026,7 @@ export {
   fitAtlmV4Preprocessor,
   fitAtlmV4Regression,
   fitHybridAtlm,
+  isAtlmRidgeLambda,
   isNonnegativeSafeInteger,
   normalizeAgentTask,
   predictAtlm,

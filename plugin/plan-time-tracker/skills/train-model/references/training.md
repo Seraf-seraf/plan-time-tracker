@@ -10,6 +10,7 @@
   "recipeId": "atlm-teacher-hybrid-v4",
   "datasetRevisionId": "dataset-example",
   "datasetDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "ridgeLambda": 1,
   "selection": { "mode": "ALL_ELIGIBLE" }
 }
 ```
@@ -17,6 +18,17 @@
 ```sh
 node scripts/train-atlm.mjs --dataset /path/dataset.json --recipe /path/recipe.json --out /path/run
 ```
+
+Необязательное поле `ridgeLambda` задаёт регуляризацию Ridge в рецепте v4. Принимается положительное конечное число. При отсутствии поля действует λ = 1. Эффективное значение записывается в `artifact.json → candidates.ridge.artifact.lambda`.
+
+Для сравнения скопируйте рецепт в `recipe-lambda-1.json` и `recipe-lambda-10.json` и задайте соответствующие значения `ridgeLambda`. Используйте один экспорт датасета и отдельный выходной каталог для каждого запуска.
+
+```sh
+node scripts/train-atlm.mjs --dataset /path/dataset.json --recipe /path/recipe-lambda-1.json --out /path/run-lambda-1
+node scripts/train-atlm.mjs --dataset /path/dataset.json --recipe /path/recipe-lambda-10.json --out /path/run-lambda-10
+```
+
+Оба запуска сохраняют локальные пакеты. Трекер продолжает выдавать прогнозы по активной ревизии.
 
 ## Проверить результат
 
