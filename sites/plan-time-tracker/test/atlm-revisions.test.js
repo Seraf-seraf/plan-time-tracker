@@ -766,7 +766,8 @@ test('registration keeps the pointer unchanged and activation is a replayable CA
   await ok(c, 'DeletePlan', { planId: plans[0].planId }, 2);
   const invalidated = await tool(c, MODELS, { view: 'list' });
   assert.equal(invalidated.activeModelRevisionId, current.modelRevisionId);
-  assert.equal(invalidated.servingModelRevisionId, null);
+  assert.equal(invalidated.servingModelRevisionId, current.modelRevisionId);
+  assert.equal(invalidated.sourceProblem, 'SOURCE_CHANGED');
   assert.equal(invalidated.activationVersion, 3);
   await expectError(c, ACTIVATE, activation(current, current.modelRevisionId, 3), 'MODEL_SOURCES_CHANGED');
   const historicalReplay = await tool(c, ACTIVATE, replayArgs);

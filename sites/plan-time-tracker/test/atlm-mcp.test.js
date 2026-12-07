@@ -283,7 +283,7 @@ test("prediction write domain errors are durable receipts across context changes
   } finally { c.close(); }
 });
 
-test("a trained forecast stays frozen, yields prospective error, and becomes stale when its source changes", async () => {
+test('a trained forecast stays frozen and distinguishes scope changes from model source changes', async () => {
   const c = context();
   try {
     const trained = await seedForecastFixtures(c), p = await plannedAtlm(c);
@@ -305,23 +305,31 @@ test("a trained forecast stays frozen, yields prospective error, and becomes sta
     await ok(c, "UpdatePlanMetadata", { planId: PLAN, title: "ATLM synthetic feature" }, 3);
     assert.ok(value(await mcp(c, "GetSavedEstimate", { planId: PLAN })).staleReasons.includes("SCOPE_CHANGED"));
     await ok(c, "DeletePlan", { planId: trained[0].planId }, 2);
-    const stale = value(await mcp(c, "GetSavedEstimate", { planId: PLAN })); assert.equal(stale.isStale, true); assert.ok(stale.staleReasons.includes("MODEL_INVALIDATED"));
+    const stale = value(await mcp(c, 'GetSavedEstimate', { planId: PLAN }));
+    assert.equal(stale.isStale, true);
+    assert.deepEqual(stale.staleReasons, ['SCOPE_CHANGED']);
     assert.deepEqual(stale.serverEstimation, frozen.serverEstimation);
   } finally { c.close(); }
 });
 
-test("model invalidation racing save cannot commit a fresh prediction from the stale artifact", async () => {
+test('a source deletion racing save still commits the forecast from the assigned model', async () => {
   const c = context(); let restore;
   try {
     const trained = await seedForecastFixtures(c); await plannedAtlm(c);
     const payload = await atlmAssessment(c, PLAN, atlmTask(), { predictionRequest: request });
     restore = beforePredictionWrite(c, () => ok(c, "DeletePlan", { planId: trained[0].planId }, 2));
-    const response = await command(c, "RecordAssessment", payload, 0); assert.equal(response.status, 409);
-    assert.equal(response.value.error.code, "ATLM_MODEL_CHANGED");
-    assert.equal(c.db.sqlite.prepare("SELECT COUNT(*) AS n FROM assessment_revisions WHERE assessment_id=?").get(payload.assessmentId).n, 0);
-    const preview = value(await mcp(c, "EstimatePlanTime", await argsFor(c))); assert.equal(preview.unavailableReason, "MODEL_INVALIDATED");
-    await ok(c, "RecordAssessment", await atlmAssessment(c, PLAN, atlmTask(), { predictionRequest: request }), 0);
-    assert.equal(value(await mcp(c, "GetSavedEstimate", { planId: PLAN })).serverEstimation.unavailableReason, "MODEL_INVALIDATED");
+    const id = crypto.randomUUID();
+    const response = await command(c, 'RecordAssessment', payload, 0, id);
+    assert.equal(response.status, 200, JSON.stringify(response.value));
+    const saved = value(await mcp(c, 'GetSavedEstimate', { planId: PLAN }));
+    assert.equal(saved.recordedEstimation.modelRevisionId, 'atlm-fixture');
+    assert.equal(saved.recordedEstimation.pointMs, 1000);
+    const preview = value(await mcp(c, 'EstimatePlanTime', await argsFor(c)));
+    assert.equal(preview.modelRevisionId, saved.recordedEstimation.modelRevisionId);
+    assert.equal(preview.pointMs, saved.recordedEstimation.pointMs);
+    const replay = await command(c, 'RecordAssessment', payload, 0, id);
+    assert.equal(replay.value.replayed, true);
+    assert.deepEqual(replay.value.result, response.value.result);
   } finally { restore?.(); c.close(); }
 });
 
@@ -336,7 +344,13 @@ test("new endpoints enforce owner auth and digest conflicts; source failures sta
     const stale = { ...args, expectedRequirementsDigest: "sha256:" + "0".repeat(64) };
     assert.equal((await mcp(c, "EstimatePlanTime", stale)).value.result.structuredContent.code, "ASSESSMENT_CONTEXT_CHANGED");
     const payload = await atlmAssessment(c, PLAN, atlmTask(), { predictionRequest: request });
-    prepare = c.db.prepare; c.db.prepare = function(sql) { if (sql.includes("SELECT m.* FROM estimation_serving_models")) throw new Error("injected DB failure with private detail"); return prepare.call(this, sql); };
+    prepare = c.db.prepare;
+    c.db.prepare = function(sql) {
+      if (sql.startsWith('SELECT m.* FROM estimation_active_revisions')) {
+        throw new Error('injected DB failure with private detail');
+      }
+      return prepare.call(this, sql);
+    };
     const failure = await mcp(c, "EstimatePlanTime", args); assert.equal(failure.value.result.isError, true);
     assert.equal(failure.value.result.structuredContent.code, "INTERNAL_ERROR"); assert.equal(failure.value.result.structuredContent.retryable, true);
     assert.ok(failure.value.result.structuredContent.requestId); assert.equal(JSON.stringify(failure.value).includes("private detail"), false);
@@ -477,7 +491,7 @@ test("completed and deleted plans keep history but reject new forecasts",async()
  }finally{c.close();}
 });
 
-test("saved availability checks model categories and reports invalidated revision sources",async()=>{
+test("saved availability checks model categories and forecasts after a revision source changes",async()=>{
  const c=context();try{
   const sources=await seedForecastFixtures(c);
   const s=await registry(c);
@@ -498,12 +512,13 @@ test("saved availability checks model categories and reports invalidated revisio
   await ok(c,"DeletePlan",{planId:sources[0].planId},2);
   const invalidated=await registry(c);
   assert.equal(invalidated.sourceStatus,"INVALIDATED");
-  assert.equal(invalidated.servingModelRevisionId,null);
+  assert.equal(invalidated.servingModelRevisionId, 'atlm-fixture');
+  assert.equal(invalidated.sourceProblem, 'SOURCE_CHANGED');
   const known=await plannedAtlm(c,crypto.randomUUID());
   await ok(c,"RecordAssessment",await atlmAssessment(c,known.planId,atlmTask(),{predictionRequest:request}),0);
-  const invalid=value(await mcp(c,"GetSavedEstimate",{planId:known.planId}));
-  assert.equal(invalid.diagnostics.code,"MODEL_INVALIDATED");
-  assert.equal(invalid.forecastAvailability.canCalculate,false);
+  const savedAfterChange = value(await mcp(c, 'GetSavedEstimate', {planId: known.planId}));
+  assert.equal(savedAfterChange.serverEstimation.modelRevisionId, 'atlm-fixture');
+  assert.equal(savedAfterChange.forecastAvailability.canCalculate, true);
  }finally{c.close();}
 });
 

@@ -11,7 +11,8 @@ test("MCP failures retain the public contract and one safe diagnostic correlated
     const prepare = c.db.prepare.bind(c.db);
     let fault;
     c.db.prepare = sql => {
-      if (sql.includes("FROM estimation_active_revisions a LEFT JOIN estimation_serving_models m")) throw fault;
+      if (sql.startsWith('SELECT active.model_revision_id,active.activation_version')
+        && sql.includes('JOIN estimation_serving_models')) throw fault;
       return prepare(sql);
     };
     const secret = "sk-sensitive-test-credential-do-not-log";

@@ -255,7 +255,8 @@ test('registry pages freeze membership and report fresh, changed, pending and fa
     assert.equal(second.rows[0].modelRevisionId, FIRST_REVISION);
     assert.equal(second.nextCursor, null);
     assert.equal(second.activeModelRevisionId, SECOND_REVISION);
-    assert.equal(second.servingModelRevisionId, null);
+    assert.equal(second.servingModelRevisionId, SECOND_REVISION);
+    assert.equal(second.sourceProblem, 'SOURCE_CHANGED');
     assert.equal(second.dataSummary.changedSourceCount, 1);
     assert.equal(second.dataSummary.newEligibleCount, 1);
     assert.equal(second.dataSummary.pendingRefreshCount, 2);

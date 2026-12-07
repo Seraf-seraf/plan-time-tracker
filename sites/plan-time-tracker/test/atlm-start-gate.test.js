@@ -158,7 +158,7 @@ function beforeReceipt(c, marker, action) {
 
 for (const commandType of ['RecordAssessment', 'StartPlan']) {
   for (const change of ['activation', 'source generation']) {
-    test(`${commandType} cannot commit a forecast across a change in ${change}`, async () => {
+    test(`${commandType} handles concurrent ${change} when capturing a forecast`, async () => {
       const c = context();
       try {
         const db = c.db.sqlite;
@@ -175,25 +175,39 @@ for (const commandType of ['RecordAssessment', 'StartPlan']) {
           })
           : { planId: PLAN };
         const beforeRevisions = db.prepare('SELECT count(*) n FROM assessment_revisions WHERE plan_id=?').get(PLAN).n;
-        const race = beforeReceipt(c, assessment ? 'snapshot_key=?) THEN' : 'source.snapshot_key', async () => {
+        const race = beforeReceipt(c, assessment ? "THEN 'ATLM_MODEL_CHANGED'" : 'decision AS (', async () => {
           if (change === 'activation') activate();
-          else await ok(c, 'DeletePlan', { planId: sourcePlanId }, 2);
+          else await ok(c, 'UpdatePlanMetadata', { planId: sourcePlanId, title: 'Edited training source' }, 2);
         });
         const commandId = crypto.randomUUID();
-        let rejected;
-        try { rejected = await command(c, commandType, payload, 0, commandId); }
+        let response;
+        try { response = await command(c, commandType, payload, 0, commandId); }
         finally { race.restore(); }
-        assert.equal(race.ran(), true, JSON.stringify(rejected.value));
+        assert.equal(race.ran(), true, JSON.stringify(response.value));
+        const latestForecast = () => assessment
+          ? JSON.parse(db.prepare('SELECT assessment_json FROM assessment_revisions WHERE plan_id=? ORDER BY sequence DESC').get(PLAN).assessment_json).serverEstimation
+          : JSON.parse(db.prepare('SELECT forecast_json FROM plan_estimation_inputs WHERE plan_id=?').get(PLAN).forecast_json);
+        if (change === 'source generation') {
+          assert.equal(response.status, 200, JSON.stringify(response.value));
+          const forecast = latestForecast();
+          assert.equal(forecast.modelRevisionId, modelRevisionId);
+          assert.equal(forecast.pointMs, before.pointMs);
+          assert.deepEqual(forecast.interval, before.interval);
+          const replay = await command(c, commandType, payload, 0, commandId);
+          assert.equal(replay.value.replayed, true);
+          assert.deepEqual(replay.value.result, response.value.result);
+          assert.equal(db.prepare('SELECT count(*) n FROM assessment_revisions WHERE plan_id=?').get(PLAN).n, beforeRevisions + Number(assessment));
+          assert.equal(db.prepare('SELECT count(*) n FROM work_intervals WHERE plan_id=?').get(PLAN).n, Number(!assessment));
+          assert.equal(db.prepare('SELECT count(*) n FROM plan_estimation_inputs WHERE plan_id=?').get(PLAN).n, Number(!assessment));
+          return;
+        }
         const errorCode = assessment ? 'ATLM_MODEL_CHANGED' : 'ASSESSMENT_CONTEXT_CHANGED';
-        assert.equal(rejected.value.error.code, errorCode);
+        assert.equal(response.value.error.code, errorCode);
         assert.equal(db.prepare('SELECT count(*) n FROM assessment_revisions WHERE plan_id=?').get(PLAN).n, beforeRevisions);
         assert.equal(db.prepare('SELECT count(*) n FROM work_intervals WHERE plan_id=?').get(PLAN).n, 0);
         assert.equal(db.prepare('SELECT count(*) n FROM plan_estimation_inputs WHERE plan_id=?').get(PLAN).n, 0);
         await ok(c, commandType, payload, 0);
-        const after = assessment
-          ? JSON.parse(db.prepare('SELECT assessment_json FROM assessment_revisions WHERE plan_id=? ORDER BY sequence DESC').get(PLAN).assessment_json).serverEstimation
-          : JSON.parse(db.prepare('SELECT forecast_json FROM plan_estimation_inputs WHERE plan_id=?').get(PLAN).forecast_json);
-        assert.equal(after.modelRevisionId ?? null, change === 'activation' ? modelRevisionId : null);
+        assert.equal(latestForecast().modelRevisionId, modelRevisionId);
         const replay = await command(c, commandType, payload, 0, commandId);
         assert.equal(replay.value.error.code, errorCode);
       } finally { c.close(); }

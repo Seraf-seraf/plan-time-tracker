@@ -259,6 +259,8 @@ export const atlmModelOverviewScript = String.raw`
         badge(serving, !serving));
       if (!serving) {
         identity.append(element('p', reason(overview.sourceProblem) || 'Причина недоступности не сохранена.', 'model-muted'));
+      } else if (overview.sourceProblem === 'SOURCE_CHANGED') {
+        identity.append(element('p', 'Источники обучения изменились. Рекомендуется переобучить модель.', 'model-muted'));
       }
       if (selected?.historicalDecision?.status) {
         const decision = selected.historicalDecision;
@@ -511,7 +513,7 @@ export const atlmModelOverviewScript = String.raw`
       action.dataset.revisionId = id;
       action.setAttribute('aria-label', (chosen ? 'Выбрана ' : 'Показать ') + id);
       if (chosen) action.setAttribute('aria-disabled', 'true');
-      const serving = revision.status === 'ACTIVE' && id === overview.servingModelRevisionId;
+      const serving = id === overview.servingModelRevisionId;
       const unavailable = revision.status === 'INVALIDATED' || revision.status === 'ARCHIVED';
       const status = element('div');
       status.append(badge(serving, unavailable));

@@ -550,10 +550,13 @@ try {
 
   await ok(c, 'DeletePlan', { planId: changedPlan }, 2);
   await moreRevisions.click();
-  await current.getByText('Недоступна', { exact: true }).waitFor();
-  await current.getByText('Изменились исходные наблюдения.', { exact: true }).waitFor();
+  await current.getByText('Источники обучения изменились. Рекомендуется переобучить модель.', { exact: true }).waitFor();
+  await activeLabel.waitFor();
   await current.getByText(activeId, { exact: true }).waitFor();
-  assert.equal(await settings.getByText('Выдаёт прогнозы', { exact: true }).count(), 0);
+  assert.match(await data.innerText(), /Изменились после обучения\s+1/);
+  await moreRevisions.click();
+  await history.getByRole('row').filter({ hasText: activeId }).getByText('Выдаёт прогнозы', { exact: true }).waitFor();
+  await current.screenshot({ path: resolve(artifacts, 'model-changed-sources.png') });
   assert.equal(await settings.getByText('Накопление опыта', { exact: true }).count(), 0);
   assert.ok(modelRequests().every(request => request.method === 'GET'));
   const legacyPath = /^\/api\/tracker\/(atlm-dataset|estimation-model|estimation-training-history)(\/|$)/;

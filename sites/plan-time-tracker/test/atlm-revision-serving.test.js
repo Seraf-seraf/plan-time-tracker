@@ -9,14 +9,16 @@ const features = normalizeAgentTask(atlmTask()).features;
 const revisions = ['atlm-11-r1', 'atlm-11-r2'];
 const drain = c => processAtlmSampleRefresh(c.db, OWNER, c.now(), { clock: c.now });
 
-function register(db, id, revision, artifact, sources, registeredAt) {
+function register(db, id, revision, artifact, sources, registeredAt, {
+  sourceCount = sources.length, invalidatedReason = null,
+} = {}) {
   db.prepare(`INSERT INTO estimation_model_revisions(owner_id,model_revision_id,model_version,legacy_revision,
     origin,method_version,feature_version,registered_at,imported_at,artifact_json,manifest_json,dataset_digest,
-    provenance_json,fit_count,source_count,train_cutoff,supported)
-    VALUES(?,?,11,?,'IMPORTED',?,?,?,?,?,?,?,'{}',?,?,?,1)`)
+    provenance_json,fit_count,source_count,train_cutoff,supported,invalidated_reason)
+    VALUES(?,?,11,?,'IMPORTED',?,?,?,?,?,?,?,'{}',?,?,?,1,?)`)
     .run(OWNER, id, revision, artifact.method.version, artifact.featureSchemaVersion, registeredAt,
       registeredAt + 1, JSON.stringify(artifact), JSON.stringify(artifact.manifest), artifact.datasetDigest,
-      artifact.n, sources.length, artifact.trainCutoff);
+      artifact.n, sourceCount, artifact.trainCutoff, invalidatedReason);
   const insert = db.prepare(`INSERT INTO estimation_model_revision_sources(owner_id,model_revision_id,plan_id,source_generation,ordinal)
     VALUES(?,?,?,(SELECT generation FROM estimation_jobs WHERE owner_id=? AND job_key='refresh:'||?),?)`);
   for (const [ordinal, { planId }] of sources.entries()) insert.run(OWNER, id, planId, OWNER, planId, ordinal);
@@ -35,7 +37,7 @@ function estimate(c, planId) {
   return mcp(c, 'GetSavedEstimate', { planId }).then(r => r.value.result.structuredContent);
 }
 
-test('exact r2 serving preserves the frozen r1 forecast and tracks source invalidation by generation', async () => {
+test('exact r2 serving keeps forecasting after a source changes and preserves the frozen r1 forecast', async () => {
   const c = context();
   try {
     const db = c.db.sqlite;
@@ -109,16 +111,54 @@ test('exact r2 serving preserves the frozen r1 forecast and tracks source invali
     assert.equal(db.prepare('SELECT count(*) n FROM estimation_model_revisions').get().n, 2);
     assert.equal(db.prepare('SELECT count(*) n FROM estimation_model_activations').get().n, 2);
 
+    const target = await plannedAtlm(c, crypto.randomUUID());
     await ok(c, 'DeletePlan', { planId: examples[0].planId }, 2);
-    assert.equal(await atlmReadActiveModel(c.db, OWNER), null);
     assert.deepEqual(await readAtlmServingState(c.db, OWNER), {
-      activeModelRevisionId: revisions[1], servingModelRevisionId: null, activationVersion: 2,
+      activeModelRevisionId: revisions[1], servingModelRevisionId: revisions[1], activationVersion: 2,
       sourceStatus: 'INVALIDATED', sourceProblem: 'SOURCE_CHANGED',
     });
-    assert.equal((await predictWithActiveModel(c.db, OWNER, features, c.now())).unavailableReason, 'MODEL_INVALIDATED');
-    await drain(c);
-    assert.equal(await atlmReadActiveModel(c.db, OWNER), null);
+    for (const refresh of [false, true]) {
+      if (refresh) await drain(c);
+      const current = (await estimate(c, target.planId)).serverEstimation;
+      assert.equal(current.status, 'AVAILABLE');
+      assert.equal(current.modelRevisionId, revisions[1]);
+      assert.equal(current.pointMs, actual.pointMs);
+      assert.deepEqual(current.interval, actual.interval);
+    }
     assert.equal(frozen.get(OWNER, plan.planId).forecast_json, r1);
+    assert.equal((await estimate(c, plan.planId)).isStale, false);
+
+    const preview = (await estimate(c, target.planId)).serverEstimation;
+    await ok(c, 'StartPlan', { planId: target.planId }, 0);
+    const started = await estimate(c, target.planId);
+    assert.equal(started.source, 'FROZEN_INPUT');
+    assert.equal(started.isStale, false);
+    assert.deepEqual(started.serverEstimation, preview);
+
+    const assertModelUnavailable = async (id, reason) => {
+      const state = await readAtlmServingState(c.db, OWNER);
+      assert.equal(state.activeModelRevisionId, id);
+      assert.equal(state.servingModelRevisionId, null);
+      assert.equal(state.sourceProblem, reason);
+      const prediction = await predictWithActiveModel(c.db, OWNER, features, c.now());
+      assert.equal(prediction.unavailableReason, 'MODEL_INVALIDATED');
+    };
+
+    const explicit = 'explicitly-invalidated';
+    register(db, explicit, 3, second.artifact, examples, c.now(), { invalidatedReason: 'SOURCE_CHANGED' });
+    activate(db, explicit, 3, c.now(), revisions[1]);
+    await assertModelUnavailable(explicit, 'SOURCE_CHANGED');
+    assert.equal((await estimate(c, target.planId)).isStale, false);
+
+    const missing = 'missing-source';
+    register(db, missing, 4, second.artifact, examples.slice(1), c.now(), { sourceCount: examples.length });
+    activate(db, missing, 4, c.now(), explicit);
+    await assertModelUnavailable(missing, 'MODEL_SOURCE_MISSING');
+
+    activate(db, revisions[1], 5, c.now(), missing);
+    db.prepare('UPDATE estimation_owner_state SET data_reset_at=? WHERE owner_id=?').run(c.now(), OWNER);
+    await assertModelUnavailable(revisions[1], 'HISTORY_RESET');
+    assert.deepEqual((await estimate(c, target.planId)).staleReasons, ['MODEL_INVALIDATED']);
   } finally {
     c.close();
   }

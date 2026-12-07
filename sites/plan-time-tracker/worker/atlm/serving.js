@@ -80,23 +80,37 @@ function atlmDiagnostics(code, facts = {}) {
   return { code, message, parameters };
 }
 
-const ATLM_ACTIVE_MODEL_FROM = `FROM estimation_serving_models m
-  WHERE m.owner_id=? AND m.status='ACTIVE'
-    AND m.method_version='${ATLM_METHOD.version}' AND m.feature_version='${ATLM_FEATURE_VERSION}'`;
+const ATLM_ASSIGNED_MODEL_JOIN = `LEFT JOIN estimation_serving_models m
+  ON m.owner_id=active.owner_id AND m.model_id=active.model_revision_id`;
+
+// An explicit invalidation recorded on an imported revision can also be named SOURCE_CHANGED.
+const ATLM_SOURCE_GENERATIONS_CHANGED_SQL = `(m.source_problem='SOURCE_CHANGED' AND EXISTS (
+  SELECT 1 FROM estimation_model_revisions r
+  WHERE r.owner_id=m.owner_id AND r.model_revision_id=m.model_id
+    AND r.supported=1 AND r.invalidated_reason IS NULL
+))`;
+
+const ATLM_CAN_SERVE_SQL = `(m.method_version='${ATLM_METHOD.version}'
+  AND m.feature_version='${ATLM_FEATURE_VERSION}'
+  AND (m.status='ACTIVE' OR ${ATLM_SOURCE_GENERATIONS_CHANGED_SQL}))`;
 
 async function atlmReadActiveModel(db, ownerId) {
-  return dbFirst(db, `SELECT m.* ${ATLM_ACTIVE_MODEL_FROM}`, ownerId);
+  return dbFirst(db, `SELECT m.* FROM estimation_active_revisions active
+    ${ATLM_ASSIGNED_MODEL_JOIN}
+    WHERE active.owner_id=? AND ${ATLM_CAN_SERVE_SQL}`, ownerId);
 }
 
 async function readAtlmServingState(db, ownerId) {
   const row = await dbFirst(db,
-    `SELECT a.model_revision_id,a.activation_version,m.status,m.source_problem
-    FROM estimation_active_revisions a LEFT JOIN estimation_serving_models m
-      ON m.owner_id=a.owner_id AND m.model_id=a.model_revision_id WHERE a.owner_id=?`,
+    `SELECT active.model_revision_id,active.activation_version,m.status,m.source_problem,
+      ${ATLM_CAN_SERVE_SQL} AS can_serve
+    FROM estimation_active_revisions active
+    ${ATLM_ASSIGNED_MODEL_JOIN}
+    WHERE active.owner_id=?`,
     ownerId);
   return {
     activeModelRevisionId: row?.model_revision_id ?? null,
-    servingModelRevisionId: row?.status === 'ACTIVE' ? row.model_revision_id : null,
+    servingModelRevisionId: row?.can_serve ? row.model_revision_id : null,
     activationVersion: row?.activation_version ?? 0,
     sourceStatus: row?.status ?? 'UNASSIGNED',
     sourceProblem: row?.source_problem ?? null,
@@ -171,4 +185,7 @@ async function predictWithActiveModel(db, ownerId, features, nowMs) {
   };
 }
 
-export { atlmDiagnostics, atlmReadActiveModel, predictWithActiveModel, readAtlmServingState };
+export {
+  ATLM_ASSIGNED_MODEL_JOIN, ATLM_CAN_SERVE_SQL, ATLM_SOURCE_GENERATIONS_CHANGED_SQL,
+  atlmDiagnostics, atlmReadActiveModel, predictWithActiveModel, readAtlmServingState,
+};

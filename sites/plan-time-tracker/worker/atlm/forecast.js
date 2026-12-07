@@ -21,7 +21,10 @@ import {
   validateAssessmentValue,
 } from './model.js';
 import { ATLM_LATEST_SAMPLE_SQL, ATLM_TOOL_SCHEMAS, readAtlmSampleSource } from './sample.js';
-import { atlmDiagnostics, atlmReadActiveModel, predictWithActiveModel, readAtlmServingState } from './serving.js';
+import {
+  ATLM_ASSIGNED_MODEL_JOIN, ATLM_CAN_SERVE_SQL, ATLM_SOURCE_GENERATIONS_CHANGED_SQL,
+  atlmDiagnostics, atlmReadActiveModel, predictWithActiveModel, readAtlmServingState,
+} from './serving.js';
 import { readAtlmSampleRefreshStatus } from './sample-refresh.js';
 
 async function atlmPlanContext(db, ownerId, planId) {
@@ -197,7 +200,14 @@ async function calculateAtlmEstimate(db, ownerId, args, nowMs) {
 
 const CURRENT_FORECAST_MAX_READ_ATTEMPTS = 3;
 
+function usesTrainedModel(estimation) {
+  return estimation?.status === 'AVAILABLE' && estimation.method?.id === ATLM_METHOD.id
+    && Boolean(estimation.modelRevisionId);
+}
+
 const CURRENT_FORECAST_INPUT_SQL = `SELECT input.*,
+  json_array(status,first_started_at,deleted_at,requirements_json,sequence,
+    active_model_id,activation_version,model_can_serve) AS model_key,
   json_array(status,first_started_at,deleted_at,requirements_json,sequence,dataset_revision,
     active_model_id,activation_version,model_status,source_problem,history_jobs_json) AS start_key,
   json_array(status,first_started_at,deleted_at,requirements_json,sequence,dataset_revision,
@@ -206,6 +216,7 @@ const CURRENT_FORECAST_INPUT_SQL = `SELECT input.*,
     a.sequence,a.assessment_id,a.revision,a.requirements_digest,a.assessment_json,
     COALESCE(o.dataset_revision,0) AS dataset_revision,active.model_revision_id AS active_model_id,
     COALESCE(active.activation_version,0) AS activation_version,m.status AS model_status,m.source_problem,
+    ${ATLM_CAN_SERVE_SQL} AS model_can_serve,
     (SELECT json_group_array(json_array(job_key,generation,processed_generation,status))
       FROM (SELECT j.job_key,j.generation,j.processed_generation,j.status
       FROM estimation_jobs j WHERE j.owner_id=p.owner_id AND
@@ -220,7 +231,7 @@ const CURRENT_FORECAST_INPUT_SQL = `SELECT input.*,
       WHERE r.owner_id=p.owner_id AND r.plan_id=p.plan_id AND r.step_id IS NULL)
     LEFT JOIN estimation_owner_state o ON o.owner_id=p.owner_id
     LEFT JOIN estimation_active_revisions active ON active.owner_id=p.owner_id
-    LEFT JOIN estimation_serving_models m ON m.owner_id=active.owner_id AND m.model_id=active.model_revision_id
+    ${ATLM_ASSIGNED_MODEL_JOIN}
     WHERE p.owner_id=? AND p.plan_id=?) input`;
 
 async function currentForecastInput(db, ownerId, planId) {
@@ -271,7 +282,10 @@ async function currentPlanForecast(db, ownerId, planId, nowMs) {
       }
     }
     const after = await currentForecastInput(db, ownerId, planId);
-    if (canonical(input) !== canonical(after)) continue;
+    if (usesTrainedModel(estimation)) {
+      if (!input.model_can_serve || estimation.modelRevisionId !== input.active_model_id
+        || input.model_key !== after?.model_key) continue;
+    } else if (canonical(input) !== canonical(after)) continue;
     const diagnostics = estimation.fallback?.atlmDiagnostics ?? estimation.diagnostics;
     return {
       input,
@@ -394,9 +408,12 @@ async function getPlanEstimate(db, ownerId, args, nowMs) {
     const revisionId = serverEstimation.modelRevisionId ?? serverEstimation.modelId;
     if (revisionId) {
       const model = await dbFirst(db,
-        'SELECT status FROM estimation_serving_models WHERE owner_id=? AND model_id=?',
+        `SELECT m.status,${ATLM_SOURCE_GENERATIONS_CHANGED_SQL} AS generations_changed
+        FROM estimation_serving_models m WHERE m.owner_id=? AND m.model_id=?`,
         ownerId, revisionId);
-      if (!model || ['INVALIDATED', 'ARCHIVED'].includes(model.status)) staleReasons.push('MODEL_INVALIDATED');
+      if (!model || (!model.generations_changed && ['INVALIDATED', 'ARCHIVED'].includes(model.status))) {
+        staleReasons.push('MODEL_INVALIDATED');
+      }
     }
   }
   const canRefreshSaved =
@@ -511,4 +528,5 @@ export {
   currentForecastInput,
   currentPlanForecast,
   executeAtlmTool,
+  usesTrainedModel,
 };

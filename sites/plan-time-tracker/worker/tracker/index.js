@@ -49,6 +49,7 @@ import {
   calculateAtlmEstimate,
   currentForecastInput,
   currentPlanForecast,
+  usesTrainedModel,
 } from '../atlm/forecast.js';
 import { atlmDiagnostics } from '../atlm/serving.js';
 
@@ -600,6 +601,7 @@ async function executeTrackerCommand(db, identity, envelope, channel, nowMs) {
   }
   let payload = { ...input };
   let predictionPreparationError = null;
+  let predictionKeyColumn = 'snapshot_key';
   let predictionInputKey = null;
   if (envelope.commandType === 'RecordAssessment') {
     const target = await assessmentTarget(db, identity.ownerId, input.planId, input.stepId);
@@ -615,7 +617,7 @@ async function executeTrackerCommand(db, identity, envelope, channel, nowMs) {
       : input;
     if (input.predictionRequest) {
       try {
-        predictionInputKey = (await currentForecastInput(db, identity.ownerId, input.planId))?.snapshot_key ?? null;
+        const forecastInput = await currentForecastInput(db, identity.ownerId, input.planId);
         const serverEstimation = await calculateAtlmEstimate(
           db,
           identity.ownerId,
@@ -626,6 +628,14 @@ async function executeTrackerCommand(db, identity, envelope, channel, nowMs) {
           },
           nowMs,
         );
+        if (usesTrainedModel(serverEstimation)) {
+          predictionKeyColumn = 'model_key';
+          if (forecastInput?.model_can_serve && forecastInput.active_model_id === serverEstimation.modelRevisionId) {
+            predictionInputKey = forecastInput.model_key;
+          }
+        } else {
+          predictionInputKey = forecastInput?.snapshot_key ?? null;
+        }
         if (serverEstimation.unavailableReason === 'UNSUPPORTED_FORECAST_SCOPE')
           predictionPreparationError = 'ATLM_FORECAST_SCOPE_CHANGED';
         else storedInput = { ...storedInput, serverEstimation };
@@ -676,7 +686,7 @@ async function executeTrackerCommand(db, identity, envelope, channel, nowMs) {
           WHEN EXISTS(SELECT 1 FROM plans WHERE owner_id=? AND plan_id=? AND deleted_at IS NOT NULL) THEN 'PLAN_DELETED'
           WHEN EXISTS(SELECT 1 FROM plans WHERE owner_id=? AND plan_id=? AND first_started_at IS NOT NULL) THEN 'ATLM_FORECAST_SCOPE_CHANGED'
           WHEN ? IS NOT NULL THEN ?
-          WHEN NOT EXISTS(SELECT 1 FROM source WHERE snapshot_key=?) THEN 'ATLM_MODEL_CHANGED'
+          WHEN NOT EXISTS(SELECT 1 FROM source WHERE ${predictionKeyColumn}=?) THEN 'ATLM_MODEL_CHANGED'
           ELSE 'PENDING' END,?,?`,
         )
         .bind(
@@ -987,8 +997,11 @@ async function executeCommand(db, identity, envelope, channel, nowMs) {
           };
         } else if (error.code !== 'ASSESSMENT_CONTEXT_CHANGED') throw error;
       }
-      const readiness =
-        current?.input.start_key === start.start_key ? current.result.assessmentReadiness : null;
+      const trained = usesTrainedModel(current?.result.serverEstimation);
+      const startKeyColumn = trained ? 'model_key' : 'start_key';
+      const snapshotKeyColumn = trained ? 'model_key' : 'snapshot_key';
+      const readiness = current?.input[startKeyColumn] === start[startKeyColumn]
+        ? current.result.assessmentReadiness : null;
       const outcome = readiness ? (readiness.code ?? 'PENDING') : 'ASSESSMENT_CONTEXT_CHANGED';
       const contents =
         readiness?.status === 'READY'
@@ -1001,16 +1014,16 @@ async function executeCommand(db, identity, envelope, channel, nowMs) {
               },
             }
           : payload;
-      // A change to the assessment, serving revision or source history requires a new command.
-      // A refresh for another unfinished plan can safely trigger a fresh calculation here.
+      // History is a dependency of the median and its diagnostics. An available ATLM forecast
+      // uses the assigned artifact, so only its serving state and the target context must match.
       statement = db
         .prepare(
           `WITH source AS (${CURRENT_FORECAST_INPUT_SQL}), decision AS (
         SELECT CASE
           WHEN NOT EXISTS(SELECT 1 FROM plans WHERE owner_id=? AND plan_id=? AND deleted_at IS NULL) THEN 'PLAN_NOT_FOUND'
           WHEN (SELECT version FROM plans WHERE owner_id=? AND plan_id=?)<>? THEN 'VERSION_CONFLICT'
-          WHEN NOT EXISTS(SELECT 1 FROM source WHERE start_key=?) THEN 'ASSESSMENT_CONTEXT_CHANGED'
-          WHEN NOT EXISTS(SELECT 1 FROM source WHERE source.snapshot_key=?) AND ?='PENDING' THEN ?
+          WHEN NOT EXISTS(SELECT 1 FROM source WHERE ${startKeyColumn}=?) THEN 'ASSESSMENT_CONTEXT_CHANGED'
+          WHEN NOT EXISTS(SELECT 1 FROM source WHERE source.${snapshotKeyColumn}=?) AND ?='PENDING' THEN ?
           ELSE ? END AS code)
         ${insertReceipt} SELECT ?,?,?,?,?,?,?,?,?,?,code,
           CASE WHEN code=? THEN ? WHEN code='ASSESSMENT_CONTEXT_CHANGED' THEN ? ELSE NULL END,?
@@ -1024,8 +1037,8 @@ async function executeCommand(db, identity, envelope, channel, nowMs) {
           identity.ownerId,
           planId,
           envelope.expectedVersion,
-          start.start_key,
-          current?.input.snapshot_key ?? null,
+          start[startKeyColumn],
+          current?.input[snapshotKeyColumn] ?? null,
           outcome,
           attempt === CURRENT_FORECAST_MAX_READ_ATTEMPTS ? 'ASSESSMENT_CONTEXT_CHANGED' : null,
           outcome,
