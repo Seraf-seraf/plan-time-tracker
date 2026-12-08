@@ -281,6 +281,32 @@ export const UI_ATLM_MODEL_OVERVIEW_CSS = String.raw`
   clip-path: inset(50%);
   white-space: nowrap;
 }
+.atlm-engine-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 12px;
+  margin-block: 12px;
+}
+.atlm-engine-method {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.atlm-engine-method :is(h6, dd) { margin: 0; }
+.atlm-engine-method > dt, .atlm-engine-method h6 { font-weight: 700; font-size: 1rem; }
+.atlm-engine-method dl { margin-bottom: 0; }
+.atlm-engine-method dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-top: 5px;
+}
+.atlm-engine-method dd { font-variant-numeric: tabular-nums; }
+.atlm-engine-quality { margin-block: 16px; }
+.atlm-engine-quality > h5 { margin-bottom: 0; }
 @media (max-width: 720px) {
   .settings-grid > .atlm-model-overview { padding: 18px; }
   .atlm-model-overview :is(.model-current-grid,.model-data-grid,.model-quality-grid) {

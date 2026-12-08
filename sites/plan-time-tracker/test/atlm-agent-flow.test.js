@@ -350,7 +350,7 @@ async function exerciseTeacherFlow(t, protocolVersion) {
   const issued = await savedForecast(c, planned);
   assert.equal(issued.status, 'AVAILABLE');
   assert.equal(issued.modelRevisionId, modelRevisionId);
-  assert.equal(issued.pointEngine, 'RIDGE');
+  assert.equal(issued.forecastsByEngine.RIDGE.status, 'AVAILABLE');
   assert.notEqual(issued.pointMs, original.pointMs);
   assert.deepEqual(await savedForecast(c, oldPlanId), original);
   const step = (await tool(c, 'GetPlanProgress', { planId: planned })).steps[0];

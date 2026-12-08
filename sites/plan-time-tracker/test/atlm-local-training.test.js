@@ -6,10 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { atlmArtifactValid, fitHybridAtlm, normalizeAgentTask, predictAtlm } from '../worker/atlm/model.js';
+import {
+  atlmArtifactValid, evaluateHybridBaseCase, fitHybridAtlm, normalizeAgentTask, predictAtlm, predictAtlmOls,
+} from '../worker/atlm/model.js';
 import {
   ATLM_TEACHER_RECIPE_ID_V3, ATLM_TEACHER_RECIPE_ID_V4,
-  mergeAtlmTeacherAnnotations, readAtlmTeacherDataset,
+  atlmTeacherRollingHistory, buildAtlmTeacherSplit, mergeAtlmTeacherAnnotations, readAtlmTeacherDataset,
 } from '../worker/atlm/teacher-dataset.js';
 import { canonical, hashCommandInput } from '../worker/shared/index.js';
 import { teacherAnnotation, teacherSource } from './fixtures/atlm-revisions.mjs';
@@ -190,6 +192,22 @@ test('v2 fits all 77 eligible plans and evaluates only the available actual hist
     && actual.cases[index].pointStatus === 'AVAILABLE' && item.pointMs !== actual.cases[index].pointMs));
   assert.equal(planned.paired.candidate.caseCount, planned.paired.median.caseCount);
   assert.equal(Object.hasOwn(planned.paired, 'groupCount'), false);
+  const { trainingRows } = readAtlmTeacherDataset(dataset);
+  const protocol = buildAtlmTeacherSplit(dataset, trainingRows, files.recipe);
+  const historyFor = atlmTeacherRollingHistory(protocol, trainingRows);
+  const target = trainingRows.find(row => row.sampleId === ROW_ID(20));
+  for (const [mode, features] of [[actual, target.features], [planned, dataset.rows[20].source.plannedFeatures]]) {
+    const replay = await evaluateHybridBaseCase(historyFor(target), { ...target, features });
+    const item = mode.cases.find(row => row.rowId === target.sampleId);
+    for (const engine of ['OLS', 'RIDGE', 'BAYESIAN']) {
+      const expectedEngine = replay[engine.toLowerCase()];
+      assert.equal(expectedEngine.status, 'AVAILABLE');
+      assert.deepEqual(item.forecastsByEngine[engine], {
+        status: 'AVAILABLE', pointMs: expectedEngine.pointMs, unavailableReason: null,
+      });
+    }
+    assert.ok(mode.summary.commonCohort.caseCount > 0);
+  }
 });
 
 test('v3 fits every verified row once with default model policies and no evaluation modes', async (t) => {
@@ -221,7 +239,11 @@ test('v3 fits every verified row once with default model policies and no evaluat
   });
   assert.deepEqual(evaluation, {
     schemaVersion: 1, protocolVersion: 3, metric: 'PLAN_ACTIVE', unit: 'ms',
-    split: { protocolVersion: 3 }, modes: {}, rowDecisions: dataset.rows.map((row) => ({
+    split: { protocolVersion: 3 }, modes: {},
+    engineFits: Object.fromEntries(['OLS', 'RIDGE', 'BAYESIAN'].map(engine => [
+      engine, { status: 'AVAILABLE', unavailableReason: null },
+    ])),
+    rowDecisions: dataset.rows.map((row) => ({
       rowId: row.rowId, planId: row.planId, eligibility: row.eligibility,
       role: row.eligibility === 'ELIGIBLE' ? 'FIT' : 'EXCLUDED', reasons: row.reasons,
     })),
@@ -238,7 +260,12 @@ test('v3 preserves the full roster and solver reason when no model is available'
   assert.equal(result.reason, 'INSUFFICIENT_DATA');
   assert.equal(result.registrationPath, null);
   assert.equal(existsSync(path.join(outputDir, 'registration.bundle.json')), false);
-  assert.deepEqual(readJson(outputDir, 'evaluation.json').modes, {});
+  const evaluation = readJson(outputDir, 'evaluation.json');
+  assert.deepEqual(evaluation.modes, {});
+  assert.deepEqual(evaluation.engineFits, Object.fromEntries(['OLS', 'RIDGE', 'BAYESIAN'].map(engine => [
+    engine, { status: 'UNAVAILABLE', unavailableReason: 'INSUFFICIENT_DATA' },
+  ])));
+  assert.deepEqual(readJson(outputDir, 'run.json').diagnostics.engineFits, evaluation.engineFits);
   assert.deepEqual(readJson(outputDir, 'manifest.json').provenance.fitRowIds, ['r-00']);
 });
 
@@ -330,6 +357,57 @@ test('v4 CLI preserves the roster and identifies each Ridge configuration', (t) 
   const failedDir = path.join(directory, 'overflow');
   assert.equal(run(overflow, failedDir, 1).result.reason, 'NUMERICAL_FAILURE');
   assert.equal(existsSync(failedDir), false);
+});
+
+test('v4 CLI fits OLS from full annotations with an absent default and duplicate auth counters', (t) => {
+  const directory = temporary(t);
+  const dataset = teacherReviewFixture();
+  const eligible = dataset.rows.filter(({ eligibility }) => eligibility === 'ELIGIBLE');
+  const targetMs = index => index % 2 ? 480000 : 120000;
+  for (const [index, row] of eligible.entries()) {
+    const task = row.annotation.agentTask;
+    task.doneBoundary = index % 2 ? 'LOCAL_STAGED' : 'LOCAL_VERIFIED';
+    task.reuseLevel = 2;
+    if (index % 4 >= 2) {
+      task.systemBoundaries = [{
+        id: 'public-api', name: 'Public API', contractControl: 'FOREIGN', role: 'API',
+        evidence: 'Completion record included a public endpoint call.',
+        operations: [{
+          id: 'read', description: 'Read the public endpoint', evidence: 'Recorded public response.',
+          action: 'READ', work: 'USE', contractState: 'KNOWN', retryPolicy: 'NOT_REQUIRED',
+          idempotency: 'NOT_APPLICABLE', recovery: 'NOT_REQUIRED', authType: 'NONE',
+          accessState: 'NOT_REQUIRED', verificationScenarioIds: [task.verificationScenarios[0].id],
+        }],
+      }];
+      delete task.evidence.systemBoundaries;
+    }
+    row.annotation.actualTime = { actualMs: targetMs(index), evidence: 'Verified plan timer.' };
+    row.annotation.fieldEvidence = { ...task.evidence };
+    row.features = normalizeAgentTask(task).features;
+  }
+  const invalid = structuredClone(eligible[2].annotation.agentTask);
+  invalid.systemBoundaries[0].operations[0].authType = 'API_KEY';
+  assert.throws(() => normalizeAgentTask(invalid), error => error.code === 'VALIDATION_ERROR');
+
+  const files = inputFiles(directory, 'ols', dataset, { recipeId: ATLM_TEACHER_RECIPE_ID_V4 });
+  const outputDir = path.join(directory, 'run');
+  run(files, outputDir, 0);
+  assert.equal(sha256(readFileSync(files.datasetPath)), files.recipe.datasetDigest);
+  const { artifact, provenance } = readJson(outputDir, 'registration.bundle.json');
+  assert.equal(artifact.n, eligible.length);
+  assert.deepEqual(provenance.fitRowIds, eligible.map(row => row.rowId));
+  assert.ok(atlmArtifactValid(artifact));
+  const ols = artifact.candidates.ols;
+  assert.equal(ols.status, 'AVAILABLE', JSON.stringify(ols));
+  assert.equal(ols.artifact.p, 3);
+  assert.equal(ols.artifact.rank, 3);
+  const { preprocessor } = ols.artifact;
+  assert.equal(preprocessor.olsReferenceLevels.doneBoundary, 'LOCAL_VERIFIED');
+  assert.ok(preprocessor.columns.some(column => column.field === 'accessState.NOT_REQUIRED'));
+  assert.ok(preprocessor.droppedColumns.some(column => column.field === 'authType.NONE'));
+  for (const [index, row] of eligible.entries()) {
+    assert.equal(predictAtlmOls(ols.artifact, row.features).pointMs, targetMs(index));
+  }
 });
 
 test('CLI rejects pairing a v4 export or recipe with its legacy counterpart', (t) => {

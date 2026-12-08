@@ -61,6 +61,11 @@ test('exact r2 serving keeps forecasting after a source changes and preserves th
     register(db, revisions[1], 2, second.artifact, examples, registeredAt);
     activate(db, revisions[0], 1, c.now());
 
+    const switching = await plannedAtlm(c, crypto.randomUUID());
+    const recorded = (await estimate(c, switching.planId)).recordedEstimation;
+    assert.equal(recorded.modelRevisionId, revisions[0]);
+    assert.deepEqual(recorded.forecastsByEngine, predictAtlm(first.artifact, features).forecastsByEngine);
+
     const plan = await plannedAtlm(c, crypto.randomUUID());
     const startId = crypto.randomUUID();
     const start = await command(c, 'StartPlan', { planId: plan.planId }, 0, startId);
@@ -87,6 +92,7 @@ test('exact r2 serving keeps forecasting after a source changes and preserves th
     assert.equal(actual.status, 'AVAILABLE');
     assert.equal(actual.pointMs, expected.pointMs);
     assert.deepEqual(actual.interval, expected.interval);
+    assert.deepEqual(actual.forecastsByEngine, expected.forecastsByEngine);
     assert.equal(actual.modelRevisionId, revisions[1]);
     assert.equal(actual.modelVersion, 11);
     assert.equal(actual.modelRevision, 2);
@@ -101,6 +107,18 @@ test('exact r2 serving keeps forecasting after a source changes and preserves th
     assert.deepEqual(replay.value.result, start.value.result);
     assert.equal(frozen.get(OWNER, plan.planId).forecast_json, r1);
     assert.deepEqual((await estimate(c, plan.planId)).serverEstimation, JSON.parse(r1));
+
+    const updated = await estimate(c, switching.planId);
+    assert.deepEqual(updated.recordedEstimation, recorded);
+    assert.deepEqual(updated.forecastsByEngine, expected.forecastsByEngine);
+    c.advance(1);
+    await ok(c, 'StartPlan', { planId: switching.planId }, 0);
+    const issued = JSON.parse(frozen.get(OWNER, switching.planId).forecast_json);
+    assert.equal(issued.modelRevisionId, revisions[1]);
+    assert.deepEqual(issued.forecastsByEngine, expected.forecastsByEngine);
+    await ok(c, 'PausePlan', { planId: switching.planId }, 1);
+    await ok(c, 'ResumePlan', { planId: switching.planId }, 2);
+    assert.deepEqual(JSON.parse(frozen.get(OWNER, switching.planId).forecast_json), issued);
 
     const independent = await plannedAtlm(c, crypto.randomUUID());
     assert.equal((await estimate(c, independent.planId)).serverEstimation.modelRevisionId, revisions[1]);

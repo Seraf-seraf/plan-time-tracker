@@ -1,11 +1,14 @@
+import { atlmEnginesScript } from './atlm-engines.js';
+
 export const UI_ATLM = String.raw`(()=>{
   const planRoot=document.querySelector("#planDetail");
   if(!planRoot)return;
   const make=(tag,text,cls)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;if(cls)el.className=cls;return el;};
   const button=(text,action)=>{const el=make("button",text);el.type="button";el.addEventListener("click",action);return el;};
   const minutes=value=>new Intl.NumberFormat("ru-RU",{maximumFractionDigits:1}).format(value/60000)+" мин";
+  ${atlmEnginesScript}
   const count=value=>Number.isSafeInteger(value)&&value>=0?value:0;
-  const reasons={ASSESSMENT_REQUIRED:"До первого запуска не сохранены исходные признаки.",ASSESSMENT_INCOMPLETE:"Заполните обязательные поля оценки.",ASSESSMENT_INVALID:"Исправьте ошибки в оценке.",ASSESSMENT_SCHEMA_OUTDATED:"Требуется оценка по актуальной схеме.",ASSESSMENT_CONTEXT_CHANGED:"Требования или признаки изменились. Обновите оценку.",AVAILABLE:"Модель успешно обучена.",MISSING_REQUIRED_FEATURES:"Нужны признаки задачи.",HISTORY_RESET:"Нет нового прогноза для ранее начатого плана.",TRAINING_TIME_BUDGET:"Обучение не завершилось в отведённое время.",COLLECTING_DATA:"Пока недостаточно проверенных завершённых планов.",INCOMPLETE_FEATURES:"Для прогноза не хватает исходных сведений о задаче.",UNSUPPORTED_CATEGORY:"В накопленной истории ещё нет опыта для этого вида задачи.",MODEL_INVALIDATED:"Исходные данные модели изменились; требуется пересборка.",INVALID_PREDICTION:"Модель не смогла получить корректную оценку.",UNSUPPORTED_FORECAST_SCOPE:"Прогноз доступен для полного плана до первого запуска.",DATASET_LIMIT_REACHED:"Накопленные данные сохранены, но превышен текущий предел обучения.",RANK_DEFICIENT:"Данных пока недостаточно для независимой оценки влияния признаков.",MODEL_CAPACITY_LIMIT:"Превышен ресурсный предел числа коэффициентов модели. История сохранена.",INSUFFICIENT_DATA:"Пока недостаточно пригодных данных для обучения и проверки.",INSUFFICIENT_VALIDATION:"Пока недостаточно случаев для проверки новой модели.",INSUFFICIENT_EVALUATION_CASES:"В последней попытке не хватило проверочных сравнений. Новая версия допускает ранний прогноз с неподтверждённым качеством.",INSUFFICIENT_INCUMBENT_CASES:"Для замены действующей модели недостаточно независимых сравнений с ней.",MEDIAN_BASELINE_BETTER:"Новая модель ошибается сильнее обычной медианы прошлых длительностей.",MEDIAN_BASELINE_NOT_WORSE:"Медиана прошлых длительностей не хуже проверенных обучаемых способов. Новая обученная модель не активирована.",CANDIDATE_COVERAGE_WORSE:"Новая модель даёт прогноз для меньшей доли задач, чем действующая.",CANDIDATE_MAE_WORSE:"Средняя ошибка новой модели выше, чем у действующей.",SNAPSHOT_INVALIDATED:"Исходные данные изменились; подготовлена новая попытка обучения.",LEASE_EXPIRED:"Предыдущая обработка не завершилась вовремя; её состояние сохранено.",TRAINING_EXECUTION_FAILED:"Во время обучения произошёл технический сбой.",SOURCE_UNAVAILABLE:"Источник данных временно недоступен.",INVALID_ESTIMATION_SOURCE:"Сохранённый источник оценки не удалось проверить.",AVAILABLE:"Модель успешно обучена.",
+  const reasons={METHOD_FORECAST_NOT_RECORDED:"Прогноз метода не был записан",ASSESSMENT_REQUIRED:"До первого запуска не сохранены исходные признаки.",ASSESSMENT_INCOMPLETE:"Заполните обязательные поля оценки.",ASSESSMENT_INVALID:"Исправьте ошибки в оценке.",ASSESSMENT_SCHEMA_OUTDATED:"Требуется оценка по актуальной схеме.",ASSESSMENT_CONTEXT_CHANGED:"Требования или признаки изменились. Обновите оценку.",AVAILABLE:"Модель успешно обучена.",MISSING_REQUIRED_FEATURES:"Нужны признаки задачи.",HISTORY_RESET:"Нет нового прогноза для ранее начатого плана.",TRAINING_TIME_BUDGET:"Обучение не завершилось в отведённое время.",COLLECTING_DATA:"Пока недостаточно проверенных завершённых планов.",INCOMPLETE_FEATURES:"Для прогноза не хватает исходных сведений о задаче.",UNSUPPORTED_CATEGORY:"В накопленной истории ещё нет опыта для этого вида задачи.",MODEL_INVALIDATED:"Исходные данные модели изменились; требуется пересборка.",INVALID_PREDICTION:"Модель не смогла получить корректную оценку.",UNSUPPORTED_FORECAST_SCOPE:"Прогноз доступен для полного плана до первого запуска.",DATASET_LIMIT_REACHED:"Накопленные данные сохранены, но превышен текущий предел обучения.",RANK_DEFICIENT:"Данных пока недостаточно для независимой оценки влияния признаков.",MODEL_CAPACITY_LIMIT:"Превышен ресурсный предел числа коэффициентов модели. История сохранена.",INSUFFICIENT_DATA:"Пока недостаточно пригодных данных для обучения и проверки.",INSUFFICIENT_VALIDATION:"Пока недостаточно случаев для проверки новой модели.",INSUFFICIENT_EVALUATION_CASES:"В последней попытке не хватило проверочных сравнений. Новая версия допускает ранний прогноз с неподтверждённым качеством.",INSUFFICIENT_INCUMBENT_CASES:"Для замены действующей модели недостаточно независимых сравнений с ней.",MEDIAN_BASELINE_BETTER:"Новая модель ошибается сильнее обычной медианы прошлых длительностей.",MEDIAN_BASELINE_NOT_WORSE:"Медиана прошлых длительностей не хуже проверенных обучаемых способов. Новая обученная модель не активирована.",CANDIDATE_COVERAGE_WORSE:"Новая модель даёт прогноз для меньшей доли задач, чем действующая.",CANDIDATE_MAE_WORSE:"Средняя ошибка новой модели выше, чем у действующей.",SNAPSHOT_INVALIDATED:"Исходные данные изменились; подготовлена новая попытка обучения.",LEASE_EXPIRED:"Предыдущая обработка не завершилась вовремя; её состояние сохранено.",TRAINING_EXECUTION_FAILED:"Во время обучения произошёл технический сбой.",SOURCE_UNAVAILABLE:"Источник данных временно недоступен.",INVALID_ESTIMATION_SOURCE:"Сохранённый источник оценки не удалось проверить.",AVAILABLE:"Модель успешно обучена.",
     MISSING_FEATURES:"До первого запуска не сохранены исходные признаки.",INVALID_FEATURES:"Исходные признаки не соответствуют схеме.",PLAN_DELETED:"План удалён.",PLAN_NOT_COMPLETED:"План ещё не завершён.",RESULT_NOT_VERIFIED:"Результат и обязательные проверки не подтверждены.",SCOPE_CHANGED:"После начала изменился объём задачи.",INCOMPLETE_MEASUREMENT:"Нет полного подтверждённого измерения активного времени."};
   const style=make("style");style.textContent=".atlm-panel{min-width:0;overflow-wrap:anywhere}.atlm-panel p{margin:9px 0}.atlm-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}.atlm-heading h2,.atlm-heading h3{margin:0}.atlm-panel button{min-height:44px;white-space:normal}.atlm-controls{display:flex;gap:8px;flex-wrap:wrap}.atlm-point{font-size:1.35rem;font-weight:700;color:var(--ink)}.atlm-plan-estimate{margin:18px 0;padding:16px;border:1px solid var(--line-strong,var(--line));border-radius:var(--radius,10px);background:var(--paper-3,var(--panel))}.atlm-note{color:var(--ink-2,var(--muted));font-size:.9rem}.atlm-stale{border-left:3px solid var(--amber,var(--amber));padding-left:10px}.atlm-range-text,.atlm-fact{font-variant-numeric:tabular-nums}.atlm-scale{height:14px;position:relative;margin:18px 6px;background:var(--paper-2);border-radius:8px}.atlm-band{position:absolute;height:8px;top:3px;background:var(--amber);border-radius:8px}.atlm-marker,.atlm-fact-marker{position:absolute;top:0;height:14px;border-left:3px solid var(--ink)}.atlm-fact-marker{border-color:var(--blue)}.atlm-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:1px;background:var(--line);border:1px solid var(--line)}.atlm-metric{display:grid;gap:8px;padding:12px;background:var(--paper-2)}.atlm-metric strong{font-variant-numeric:tabular-nums}.atlm-metrics-help{margin:16px 0}.atlm-table-wrap{max-width:100%;overflow-x:auto}.atlm-table-wrap table{width:100%;border-collapse:collapse;text-align:left;font-size:.9rem}.atlm-table-wrap th,.atlm-table-wrap td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}.atlm-panel summary{min-height:44px;display:flex;align-items:center;cursor:pointer}.atlm-panel summary::before{content:'▸';margin-right:6px}.atlm-panel details[open]>summary::before{content:'▾'}.atlm-table-wrap:focus-visible{outline:3px solid var(--amber-text);outline-offset:2px}.atlm-features{margin-top:16px}.atlm-features dl{display:grid;grid-template-columns:minmax(8rem,1fr) minmax(0,2fr);gap:6px 12px}.atlm-features dd{margin:0}.atlm-features h4{margin:14px 0 4px}@media(max-width:390px){.atlm-heading{align-items:flex-start}.atlm-controls{width:100%}.atlm-controls button{flex:1 1 100%}}";document.head.append(style);
   style.textContent += ".atlm-feature-hint,.atlm-feature-reason{display:block;color:var(--ink-2,var(--muted));font-size:.85rem;line-height:1.4;margin-top:3px}.atlm-features dl{row-gap:14px}@media(max-width:600px){.atlm-features dl{grid-template-columns:1fr;gap:4px}.atlm-features dd{margin-bottom:12px}}";
@@ -20,7 +23,7 @@ export const UI_ATLM = String.raw`(()=>{
   function diagnosticText(value){return typeof value?.message==="string"?value.message:null;}
   function forecastMethodLabel(model){
     if(model.method?.id==="historical-median")return "Ориентир — медиана прошлых задач";
-    const engine=model.hybrid?.usedEngine||model.hybrid?.selectedEngine;
+    const engine=model.pointEngine||model.hybrid?.usedEngine;
     if(engine==="BAYESIAN")return "ATLM: Bayesian";
     if(engine==="RIDGE")return "ATLM — ridge";
     if(engine==="OLS")return "ATLM — обычная регрессия";
@@ -29,8 +32,8 @@ export const UI_ATLM = String.raw`(()=>{
   function intervalText(interval){return interval?.status==="AVAILABLE" ? minutes(interval.lowerMs)+" – "+minutes(interval.upperMs) : "Нет диапазона";}
   function addTimeline(target,estimate,actual){
     const interval=estimate.interval, point=estimate.pointMs;
-    if(interval?.status!=="AVAILABLE") {target.append(make("p","Нет диапазона: "+reasonText(interval?.unavailableReason||"COLLECTING_DATA"),"atlm-note"));return;}
-    target.append(make("p","Диапазон: "+intervalText(interval)+". Охват: цель 80%.","atlm-range-text"));
+    if(interval?.status!=="AVAILABLE") {target.append(make("p","Интервал основного прогноза недоступен. "+reasonText(interval?.unavailableReason||"COLLECTING_DATA"),"atlm-note"));return;}
+    target.append(make("p","Интервал основного прогноза. Диапазон: "+intervalText(interval)+". Охват: цель 80%.","atlm-range-text"));
     target.append(make("p",interval.validationStatus==="HISTORICALLY_EVALUATED"?"Проверен на истории":"Экспериментальный","atlm-note"));
     const scale=make("div",null,"atlm-scale"),band=make("span",null,"atlm-band"),marker=make("span",null,"atlm-marker");
     const max=Math.max(1,point,interval.upperMs,Number.isSafeInteger(actual)?actual:0);
@@ -130,16 +133,34 @@ export const UI_ATLM = String.raw`(()=>{
       const actual=planData?.status==="COMPLETED"&&Number.isSafeInteger(planData.activeMs)?planData.activeMs:null;
       if(data.source==="CURRENT_INPUT"&&Number.isSafeInteger(estimate?.calculatedAt))
         body.append(make("p","Рассчитано: "+new Intl.DateTimeFormat("ru-RU",{dateStyle:"short",timeStyle:"medium",timeZone:document.querySelector("#tz")?.value||"UTC"}).format(new Date(estimate.calculatedAt))+".","atlm-note"));
+      const engineForecasts=data.forecastsByEngine??estimate?.forecastsByEngine;
+      const primaryEngine=estimate?.pointEngine;
+      if(engineForecasts){
+        const methods=make("dl",null,"atlm-engine-grid");
+        for(const [engine,label] of atlmEngineLabels){
+          const card=make("div",null,"atlm-engine-method");
+          card.dataset.engine=engine;
+          const primary=engine===primaryEngine&&engineForecasts[engine]?.status==="AVAILABLE";
+          const format=primary?point=>"Около "+minutes(point):minutes;
+          card.append(make("dt",label),make("dd",atlmEngineValue({
+            forecastsByEngine:engineForecasts,pointEngine:primaryEngine,
+          },engine,format,reasonText),primary?"atlm-point":null));
+          methods.append(card);
+        }
+        body.append(methods);
+      }
       if(estimate==null){body.append(make("p","Исходная оценка до запуска не сохранена.","atlm-note"));}
       else if(estimate.status==="AVAILABLE"&&Number.isFinite(estimate.pointMs)&&estimate.pointMs>=0){
-        body.append(make("p","Около "+minutes(estimate.pointMs),"atlm-point"));
+        if(engineForecasts?.[primaryEngine]?.status!=="AVAILABLE"){
+          body.append(make("p","Около "+minutes(estimate.pointMs),"atlm-point"));
+        }
         addTimeline(body,estimate,actual);
         if(data.source==="FROZEN_INPUT")body.append(make("p","Зафиксировано при запуске","atlm-note"));
 
         body.append(make("p",forecastMethodLabel(estimate),"atlm-note atlm-method-label"));
 
         if(estimate.method?.id==="historical-median"){
-          body.append(make("strong","Ранний ориентир по истории"));
+          body.append(make("strong","Историческая медиана. Ранний ориентир по истории"));
           body.append(make("p","Учтено завершённых планов: "+count(estimate.sampleCount)+". Общая медиана активного времени; особенности новой задачи не учитываются. Качество не подтверждено.","atlm-note"));
           if(estimate.fallback?.atlmDiagnostics)body.append(make("p",(data.source==="CURRENT_INPUT"?"ATLM сейчас: ":"ATLM на момент оценки: ")+reasonText(estimate.fallback.atlmDiagnostics.code||estimate.fallback.atlmUnavailableReason),"atlm-note"));
         }
@@ -225,14 +246,16 @@ export const UI_ATLM = String.raw`(()=>{
     wrap.setAttribute("aria-label", "Таблица прогнозов и фактического времени");
     table.append(make("caption", "Прогнозы и фактическое время планов"));
     const head = table.createTHead().insertRow();
-    for (const label of ["План", "Прогноз", "Интервал", "Факт", "Ошибка"]) {
+    for (const label of ["План", "Факт", ...atlmEngineLabels.map(([,label])=>label),
+      "Основной прогноз", "Интервал", "Ошибка основного прогноза"]) {
       const cell = make("th", label);
       cell.scope = "col";
       head.append(cell);
     }
     qualityRows = table.createTBody();
     wrap.append(table);
-    qualityBody.append(stats, help, wrap);
+    qualityBody.append(stats, ...atlmEngineQuality(summary, make, value => qualityValue(value, minutes), percent, ratioText),
+      help, wrap);
   }
 
   function appendQualityCases(cases) {
@@ -252,9 +275,10 @@ export const UI_ATLM = String.raw`(()=>{
       if (model) plan.append(make("br"), make("span", model, "atlm-note"));
       tr.append(plan);
       for (const value of [
+        qualityValue(row.actualMs, minutes),
+        ...atlmEngineLabels.map(([engine])=>atlmEngineValue(row,engine,minutes,reasonText,true)),
         qualityValue(row.pointMs, minutes),
         intervalText(row.interval),
-        qualityValue(row.actualMs, minutes),
         qualityValue(row.signedErrorMs, ms => (ms > 0 ? "+" : "") + minutes(ms)),
       ]) tr.append(make("td", value));
     }

@@ -18,6 +18,9 @@ import {
   isNonnegativeSafeInteger,
   normalizeAgentTask,
   predictAtlm,
+  recordedEngineForecasts,
+  unavailableEngineForecasts,
+  withRecordedEngineForecasts,
   validateAssessmentValue,
 } from './model.js';
 import { ATLM_LATEST_SAMPLE_SQL, ATLM_TOOL_SCHEMAS, readAtlmSampleSource } from './sample.js';
@@ -122,6 +125,12 @@ async function earlyForecast(db, ownerId, planId, prediction, nowMs) {
   return baseline
     ? {
         ...baseline,
+        forecastsByEngine: prediction.forecastsByEngine,
+        ...(prediction.modelRevisionId ? {
+          modelRevisionId: prediction.modelRevisionId,
+          modelVersion: prediction.modelVersion,
+          modelRevision: prediction.modelRevision,
+        } : {}),
         fallback: {
           ...baseline.fallback,
           atlmUnavailableReason: prediction.unavailableReason,
@@ -173,6 +182,7 @@ async function calculateAtlmEstimate(db, ownerId, args, nowMs) {
     method: prediction.method ?? { ...ATLM_METHOD },
     status: prediction.status,
     pointMs: prediction.pointMs ?? null,
+    forecastsByEngine: prediction.forecastsByEngine ?? unavailableEngineForecasts(prediction.unavailableReason),
     modelId: prediction.modelId ?? null,
     ...(prediction.modelRevisionId ? { modelRevisionId: prediction.modelRevisionId } : {}),
     modelVersion: prediction.modelVersion ?? null,
@@ -265,6 +275,7 @@ async function currentPlanForecast(db, ownerId, planId, nowMs) {
       pointEngine: null,
       interval: atlmUnavailableInterval('BAYESIAN_PREDICTIVE', code),
       unavailableReason: code,
+      forecastsByEngine: unavailableEngineForecasts(code),
       diagnostics: atlmDiagnostics(code),
     });
     if (readiness.status !== 'READY') estimation = unavailable(readiness.code);
@@ -297,7 +308,8 @@ async function currentPlanForecast(db, ownerId, planId, nowMs) {
         source: 'CURRENT_INPUT',
         assessmentReadiness: readiness,
         serverEstimation: estimation,
-        recordedEstimation: assessment?.serverEstimation ?? null,
+        forecastsByEngine: estimation.forecastsByEngine,
+        recordedEstimation: withRecordedEngineForecasts(assessment?.serverEstimation),
         diagnostics,
         forecastAvailability: {
           planStatus: input.status,
@@ -360,6 +372,7 @@ async function getPlanEstimate(db, ownerId, args, nowMs) {
       assessmentId: null,
       assessmentRevision: null,
       source: 'HISTORY_RESET',
+      forecastsByEngine: recordedEngineForecasts(null),
       assessmentReadiness: null,
       serverEstimation: null,
       recordedEstimation: null,
@@ -379,10 +392,10 @@ async function getPlanEstimate(db, ownerId, args, nowMs) {
     };
   }
   const recordedEstimation = row.assessment_json
-    ? (JSON.parse(row.assessment_json).serverEstimation ?? null)
+    ? withRecordedEngineForecasts(JSON.parse(row.assessment_json).serverEstimation)
     : null;
   const serverEstimation =
-    row.forecast_json !== null ? JSON.parse(row.forecast_json) : recordedEstimation;
+    row.forecast_json !== null ? withRecordedEngineForecasts(JSON.parse(row.forecast_json)) : recordedEstimation;
   const staleReasons = [];
   if (serverEstimation) {
     if (row.deleted_at !== null) staleReasons.push('PLAN_DELETED');
@@ -505,6 +518,7 @@ async function getPlanEstimate(db, ownerId, args, nowMs) {
           ? 'LATEST_ASSESSMENT'
           : 'NONE',
     serverEstimation,
+    forecastsByEngine: serverEstimation?.forecastsByEngine ?? recordedEngineForecasts(null),
     recordedEstimation,
     diagnostics,
     forecastAvailability,

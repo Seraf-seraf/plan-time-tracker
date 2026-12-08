@@ -110,6 +110,12 @@ try {
   const table = quality.getByRole('table');
   await table.waitFor();
   assert.match(await quality.innerText(), /Попадания в интервал/);
+  assert.match(await quality.innerText(), /Качество по методам/);
+  assert.match(await quality.innerText(), /Сравнение трёх методов на одних и тех же планах/);
+  for (const name of ['OLS', 'Ridge', 'Bayesian']) {
+    assert.equal(await table.getByRole('columnheader', { name, exact: true }).count(), 1);
+  }
+  assert.match(await table.innerText(), /Недоступно/);
   assert.match(await quality.innerText(), /Средняя ширина/);
   assert.match(await table.innerText(), /Медиана прошлых задач/);
   assert.match(await table.innerText(), /atlm-intervals-fixture-r1/);

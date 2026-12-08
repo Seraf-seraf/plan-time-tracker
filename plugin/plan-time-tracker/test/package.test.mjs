@@ -28,7 +28,7 @@ test("portable package has one manifest with the marketplace identity without de
   assert.ok(existsSync(join(pluginRoot, "skills/train-model/SKILL.md")));
   assert(extension.interface.capabilities.includes("Локальное обучение ATLM"));
   assert.match(extension.interface.shortDescription, /ATLM/);
-  assert.equal(manifest.version, "0.12.3");
+  assert.equal(manifest.version, "0.13.0");
   const site = join(repositoryRoot, "sites/plan-time-tracker");
   const lock = readJson(join(site, "package-lock.json"));
   assert.equal(readJson(join(site, "package.json")).version, manifest.version);

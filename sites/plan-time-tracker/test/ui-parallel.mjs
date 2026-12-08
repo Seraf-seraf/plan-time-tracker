@@ -46,6 +46,7 @@ try {
   assert.equal(await page.locator("#today").innerText(), "1 ч 32 мин", "daily metric uses server-local day despite clock skew");
   c.advance(minute);await page.clock.runFor(minute);
   assert.equal(await clock(PLAN).innerText(), "1 ч 33 мин");assert.equal(await clock(B).innerText(), "1 ч 3 мин");
+  await page.waitForFunction(() => document.querySelector('#today').textContent === '1 ч 33 мин');
   assert.equal(await page.locator("#today").innerText(), "1 ч 33 мин", "parallel timers add only one elapsed minute to owner time");
   for (const width of [360, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 1000 });

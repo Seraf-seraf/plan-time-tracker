@@ -5,6 +5,9 @@ import {
   isNonnegativeSafeInteger,
   normalizeAgentTask,
   predictAtlm,
+  recordedEngineForecasts,
+  summarizeEngineForecasts,
+  unavailableEngineForecasts,
   summarizeAtlmV4Metrics,
 } from './model.js';
 import {
@@ -551,6 +554,7 @@ function atlmTeacherCase(row, {
   trainDigest = null,
   medianPointMs = null,
   scoringExclusionReason = null,
+  includeEngineForecasts = false,
   fallbackReason = prediction?.hybrid?.fallbackReason
     ?? prediction?.fallback?.atlmUnavailableReason ?? null,
 }) {
@@ -601,6 +605,9 @@ function atlmTeacherCase(row, {
     pointEngine: pointMs === null ? null : prediction.pointEngine ?? null,
     pointStatus: pointMs === null ? 'UNAVAILABLE' : 'AVAILABLE',
     pointUnavailableReason,
+    ...(includeEngineForecasts ? { forecastsByEngine: prediction?.forecastsByEngine
+      ? recordedEngineForecasts(prediction)
+      : unavailableEngineForecasts(pointUnavailableReason ?? 'INVALID_PREDICTION') } : {}),
     fallbackReason,
     signedErrorMs: scorable ? pointMs - actualMs : null,
     interval,
@@ -635,7 +642,7 @@ function atlmTeacherRollingCase(row, basis, args) {
   return result;
 }
 
-function atlmTeacherHoldoutCase(row, basis, artifact, fitReference, reason = null) {
+function atlmTeacherHoldoutCase(row, basis, artifact, fitReference, reason = null, includeEngineForecasts = false) {
   const planned = basis === 'PLANNED';
   const source = row.source;
   const scoringExclusionReason = planned ? atlmTeacherPlannedExclusion(source) : null;
@@ -646,6 +653,7 @@ function atlmTeacherHoldoutCase(row, basis, artifact, fitReference, reason = nul
   return atlmTeacherCase(row, {
     featureBasis: basis,
     prediction,
+    includeEngineForecasts,
     trainRowCount: fitReference.trainRowCount,
     trainDigest: fitReference.trainDigest,
     medianPointMs: scoringExclusionReason === null ? fitReference.medianPointMs : null,
@@ -653,14 +661,16 @@ function atlmTeacherHoldoutCase(row, basis, artifact, fitReference, reason = nul
   });
 }
 
-function atlmTeacherIssuedCase(row, { includeGroups = true } = {}) {
+function atlmTeacherIssuedCase(row, { includeGroups = true, includeEngineForecasts = false } = {}) {
   const source = row.source;
   const issued = source?.issuedPrediction;
   const issuedAt = isNonnegativeSafeInteger(issued?.calculatedAt) ? issued.calculatedAt : null;
+  const forecastsByEngine = recordedEngineForecasts(issued);
   const pointRecorded = issued?.status === 'AVAILABLE' && isNonnegativeSafeInteger(issued.pointMs);
+  const engineRecorded = Object.values(forecastsByEngine).some(item => item.status === 'AVAILABLE');
   const scoringExclusionReason = scopeExclusion(source)
     ?? (!fitSourceValid(source, row.planId) ? 'ACTUAL_MEASUREMENT_UNVERIFIED' : null)
-    ?? (pointRecorded && (issuedAt === null || issuedAt > source.firstStartedAt)
+    ?? ((pointRecorded || (includeEngineForecasts && engineRecorded)) && (issuedAt === null || issuedAt > source.firstStartedAt)
       ? 'ISSUED_TIME_UNVERIFIED' : null);
   const prediction = issued ? {
     ...issued,
@@ -669,7 +679,8 @@ function atlmTeacherIssuedCase(row, { includeGroups = true } = {}) {
       ? 'INVALID_ISSUED_POINT' : null),
   } : { status: 'UNAVAILABLE', reason: 'ISSUED_FORECAST_NOT_RECORDED' };
   const result = {
-    ...atlmTeacherCase(row, { featureBasis: 'ISSUED', prediction, scoringExclusionReason }),
+    ...atlmTeacherCase(row, { featureBasis: 'ISSUED', prediction: { ...prediction, forecastsByEngine },
+      scoringExclusionReason, includeEngineForecasts }),
     issuedModelId: issued?.modelId ?? null,
     issuedModelRevision: issued?.modelRevisionId ?? issued?.modelRevision ?? null,
     issuedAt,
@@ -685,7 +696,9 @@ function atlmTeacherMedianMetrics(cases) {
   })));
 }
 
-function summarizeAtlmTeacherMode(cases, { reason = null, includeMedian = true, includeGroups = true } = {}) {
+function summarizeAtlmTeacherMode(cases, {
+  reason = null, includeMedian = true, includeGroups = true, includeEngineForecasts = false,
+} = {}) {
   const comparable = cases.filter((item) => item.scoringExclusionReason === null);
   const paired = includeMedian && !reason
     ? comparable.filter((item) => item.pointMs !== null && item.medianPointMs !== null) : [];
@@ -703,9 +716,12 @@ function summarizeAtlmTeacherMode(cases, { reason = null, includeMedian = true, 
       denominator: cases.length,
     },
     metrics: noMetric ? null : summarizeAtlmV4Metrics(comparable),
+    ...(includeEngineForecasts ? summarizeEngineForecasts(cases) : {}),
   };
+  const hasEngineForecasts = includeEngineForecasts
+    && Object.values(summary.engines).some(engine => engine.caseCount > 0);
   const unavailableReason = reason ?? (comparable.length === 0 ? 'NO_COMPARABLE_ROWS' : null)
-    ?? (summary.metrics?.pointCaseCount === 0 ? 'NO_AVAILABLE_FORECASTS' : null);
+    ?? (summary.metrics?.pointCaseCount === 0 && !hasEngineForecasts ? 'NO_AVAILABLE_FORECASTS' : null);
   return {
     status: unavailableReason === null ? 'AVAILABLE' : 'UNAVAILABLE',
     reason: unavailableReason,

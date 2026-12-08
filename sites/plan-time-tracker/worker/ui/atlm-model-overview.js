@@ -1,3 +1,5 @@
+import { atlmEnginesScript } from './atlm-engines.js';
+
 export const atlmModelOverviewHtml = '<article class="panel atlm-model-overview" id="atlm-model-overview" aria-labelledby="atlm-model-overview-heading">' +
   '<h2 id="atlm-model-overview-heading" tabindex="-1">Модель прогноза</h2>' +
   '<noscript>Для загрузки сведений о модели требуется JavaScript</noscript>' +
@@ -45,6 +47,7 @@ export const atlmModelOverviewScript = String.raw`
 (() => {
   const panel = document.querySelector('#atlm-model-overview');
   if (!panel) return;
+  ${atlmEnginesScript}
   const get = (suffix) => panel.querySelector('#atlm-model-' + suffix);
   const registryUrl = '/api/tracker/model-revisions';
   const number = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
@@ -76,6 +79,15 @@ export const atlmModelOverviewScript = String.raw`
     MODEL_SOURCE_MISSING: 'Часть исходных наблюдений недоступна.',
     ARTIFACT_UNSUPPORTED: 'Формат артефакта не поддерживается.',
     NO_ARTIFACT: 'Артефакт модели не сохранён.',
+    MODEL_FIT_NOT_RECORDED: 'Результат обучения метода не сохранён.',
+    METHOD_FORECAST_NOT_RECORDED: 'Прогноз метода не был записан',
+    INSUFFICIENT_DATA: 'Недостаточно данных для обучения метода.',
+    RANK_DEFICIENT: 'В обучающей выборке линейно зависимые признаки.',
+    MODEL_CAPACITY_LIMIT: 'Превышен предел размера модели.',
+    MODEL_RESOURCE_LIMIT: 'Превышен предел вычислений.',
+    INVALID_PREDICTION: 'Метод не смог рассчитать время.',
+    UNSUPPORTED_CATEGORY: 'В обучающей выборке отсутствует категория признака.',
+    SOURCE_UNAVAILABLE: 'Источник данных временно недоступен.',
     HISTORICAL_PROVENANCE_INCOMPLETE: 'Состав обучающего набора подтверждён частично.',
     RETIRED_BY_AGENT_FLOW: 'Прежний процесс обучения закрыт.',
     TOO_FEW_HOLDOUT_GROUPS_OR_ROWS: 'В отложенной выборке недостаточно планов или групп.',
@@ -94,7 +106,7 @@ export const atlmModelOverviewScript = String.raw`
     COLLECTING_DATA: 'Наблюдений пока недостаточно.',
     INSUFFICIENT_INCUMBENT_CASES: 'Недостаточно сопоставимых случаев действовавшей модели.',
   };
-  const pointText = { OLS: 'OLS', RIDGE: 'Ridge', BAYESIAN: 'Байесовский', MEDIAN: 'Историческая медиана' };
+  const pointText = { OLS: 'OLS', RIDGE: 'Ridge', BAYESIAN: 'Bayesian', MEDIAN: 'Историческая медиана' };
   const intervalText = { BAYESIAN_PREDICTIVE: 'Байесовский прогнозный', BAYES_QUANTILE: 'Байесовский квантильный' };
   const requests = new Map();
   let viewing = false;
@@ -399,6 +411,15 @@ export const atlmModelOverviewScript = String.raw`
       report.append(element('p', requests.has('detail') ? 'Загружаем данные ревизии…' : emptyEvidence(), 'model-muted'));
     } else {
       const { summary } = evidence;
+      if (detail.engineFits) {
+        const training = element('dl', null, 'atlm-engine-grid');
+        for (const [engine, label] of atlmEngineLabels) {
+          const fit = detail.engineFits[engine];
+          training.append(fact(label + ' в обучении', fit?.status === 'AVAILABLE'
+            ? 'Обучен' : 'Недоступно. ' + reason(fit?.unavailableReason)));
+        }
+        report.append(training);
+      }
       const metrics = summary.metrics ?? {};
       report.append(element('h4', evidenceName(evidence)));
       if (summary.rowCount === 0) report.append(element('p', displaySource === 'issued' ? emptyEvidence() : 'В этой проверке нет задач.', 'model-muted'));
@@ -419,7 +440,8 @@ export const atlmModelOverviewScript = String.raw`
       }
       if (evidence.limitations?.includes('CASES_NOT_RECORDED'))
         report.append(element('p', 'Список задач этой проверки не сохранён.', 'model-muted'));
-      report.append(summaryMetrics(summary));
+      report.append(summaryMetrics(summary), ...atlmEngineQuality(summary, element, minutes, percent,
+        availability => fraction(availability.numerator, availability.denominator)));
       if (evidence.paired?.rowCount > 0) {
         const paired = evidence.paired;
         const comparison = element('dl', null, 'model-parameters');
@@ -544,8 +566,10 @@ export const atlmModelOverviewScript = String.raw`
     } else if (!cases.rows.length) {
       host.replaceChildren(element('p', qualitySource() === 'issued' ? emptyEvidence() : 'В этой проверке нет задач.', 'model-muted'));
     } else {
-      const labels = [{ text: 'План' }, { text: 'Факт', numeric: true }, { text: 'Прогноз', numeric: true },
-        { text: 'Ошибка', numeric: true }, { text: 'Интервал', numeric: true }];
+      const labels = [{ text: 'План' }, { text: 'Факт', numeric: true },
+        ...atlmEngineLabels.map(([, text]) => ({ text })),
+        { text: 'Основной прогноз', numeric: true }, { text: 'Ошибка основного прогноза', numeric: true },
+        { text: 'Интервал', numeric: true }];
       const rows = cases.rows.map((row) => {
         const title = element('span', row.title ?? row.planId, 'model-case-title');
         if (Number.isFinite(row.finishedAt)) {
@@ -557,8 +581,9 @@ export const atlmModelOverviewScript = String.raw`
         if (exclusion) title.append(element('span', reason(exclusion), 'model-case-note'));
         const interval = row.interval?.status === 'AVAILABLE'
           ? 'От ' + minutes(row.interval.lowerMs, 'Нет данных') + ' до ' + minutes(row.interval.upperMs, 'Нет данных') : 'Нет данных';
-        return [title, minutes(row.actualMs, 'Нет данных'), minutes(row.pointMs, 'Нет данных'),
-          minutes(row.signedErrorMs, 'Нет данных', true), interval];
+        return [title, minutes(row.actualMs, 'Нет данных'),
+          ...atlmEngineLabels.map(([engine]) => atlmEngineValue(row, engine, minutes, reason, true)),
+          minutes(row.pointMs, 'Нет данных'), minutes(row.signedErrorMs, 'Нет данных', true), interval];
       });
       host.replaceChildren(table('Планы выбранной проверки', labels, rows));
     }

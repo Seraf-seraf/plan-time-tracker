@@ -39,8 +39,29 @@ test("zero duration and constant predictors are supported", async () => {
   assert.equal(predictAtlmOls(zero.artifact, features()).pointMs, 0);
 });
 
-test("OLS reports rank deficiency for correlated predictors", async () => {
+test('OLS keeps the first of two exact duplicates and can use both when they diverge', async () => {
   const samples = rows(15, i => 60000 * (i + 1)).map((row, i) => ({ ...row, features: features({ "components.MODIFY": i, "contracts.API": i }) }));
+  const fit = await fitAtlmOls(samples);
+  assert.equal(fit.status, 'AVAILABLE', JSON.stringify(fit));
+  assert.equal(fit.artifact.p, 2);
+  assert.equal(fit.artifact.rank, 2);
+  assert.ok(fit.artifact.preprocessor.columns.some(column => column.field === 'components.MODIFY'));
+  assert.ok(fit.artifact.preprocessor.droppedColumns.some(column => column.field === 'contracts.API'));
+  const control = await fitAtlmOls(samples.map(row => ({ ...row, features: { ...row.features, 'contracts.API': 0 } })));
+  assert.deepEqual(predictAtlmOls(fit.artifact, features({ 'components.MODIFY': 7, 'contracts.API': 7 })),
+    predictAtlmOls(control.artifact, features({ 'components.MODIFY': 7 })));
+
+  const divergent = structuredClone(samples);
+  divergent.at(-1).features['contracts.API'] -= 1;
+  const refit = await fitAtlmOls(divergent);
+  assert.equal(refit.artifact.p, 3);
+  assert.ok(refit.artifact.preprocessor.columns.some(column => column.field === 'contracts.API'));
+});
+
+test('OLS reports rank deficiency for distinct but complementary predictors', async () => {
+  const samples = rows().map((row, i) => ({ ...row, features: features({
+    'verificationKinds.UNIT': i % 2, 'verificationKinds.UI_E2E': 1 - i % 2,
+  }) }));
   assert.equal((await fitAtlmOls(samples)).reason, "RANK_DEFICIENT");
 });
 

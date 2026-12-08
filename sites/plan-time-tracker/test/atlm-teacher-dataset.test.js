@@ -209,3 +209,25 @@ test('v2 planned scoring uses the preserved before-start fields and reports no g
   assert.equal(Object.hasOwn(report.paired, 'groupCount'), false);
   assert.deepEqual(report.paired.rowIds, ['planned']);
 });
+
+test('extended reports retain an independently scorable forecast when the selected policy has no point', () => {
+  const row = {
+    rowId: 'partial', planId: 'partial', actualMs: 30, pointMs: null, scoringExclusionReason: null,
+    interval: { status: 'UNAVAILABLE', lowerMs: null, upperMs: null, unavailableReason: 'POINT_UNAVAILABLE' },
+    forecastsByEngine: {
+      OLS: { status: 'AVAILABLE', pointMs: 25, unavailableReason: null },
+      RIDGE: { status: 'UNAVAILABLE', pointMs: null, unavailableReason: 'INVALID_PREDICTION' },
+      BAYESIAN: { status: 'UNAVAILABLE', pointMs: null, unavailableReason: 'INVALID_PREDICTION' },
+    },
+  };
+  const legacy = summarizeAtlmTeacherMode([row]);
+  assert.equal(legacy.status, 'UNAVAILABLE');
+  assert.equal(legacy.reason, 'NO_AVAILABLE_FORECASTS');
+  const extended = summarizeAtlmTeacherMode([row], { includeEngineForecasts: true });
+  assert.equal(extended.status, 'AVAILABLE');
+  assert.equal(extended.reason, null);
+  assert.equal(extended.summary.metrics.pointCaseCount, 0);
+  assert.equal(extended.summary.engines.OLS.caseCount, 1);
+  assert.equal(extended.summary.engines.OLS.maeMs, 5);
+  assert.equal(extended.summary.commonCohort.caseCount, 0);
+});

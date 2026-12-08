@@ -43,3 +43,21 @@ test('single observation is unpenalized and unknown optional inputs remain usabl
   assert.equal(predictAtlmRidge(fit.artifact, { ...f, doneBoundary:'UNKNOWN' }).reason, 'MISSING_REQUIRED_FEATURES');
   assert.equal(predictAtlmRidge(fit.artifact, { ...f, plannedParallelAgents:0 }).reason, 'INVALID_FEATURES');
 });
+
+test('hybrid prediction exposes all three independent engines including failure and zero', async () => {
+  const { fitAtlm, predictAtlm } = await import('../worker/atlm/model.js');
+  const fit = await fitAtlm(rows.slice(0, 2).map(row => ({ ...row, actualMs: 0 })));
+  assert.equal(fit.status, 'AVAILABLE');
+  const prediction = predictAtlm(fit.artifact, rows[0].features);
+  assert.deepEqual(Object.keys(prediction.forecastsByEngine ?? {}), ['OLS', 'RIDGE', 'BAYESIAN']);
+  assert.deepEqual(prediction.forecastsByEngine.OLS, {
+    status: 'UNAVAILABLE', pointMs: null, unavailableReason: 'INSUFFICIENT_DATA',
+  });
+  assert.deepEqual(prediction.forecastsByEngine.RIDGE, {
+    status: 'AVAILABLE', pointMs: 0, unavailableReason: null,
+  });
+  assert.deepEqual(prediction.forecastsByEngine.BAYESIAN, {
+    status: 'AVAILABLE', pointMs: 0, unavailableReason: null,
+  });
+  assert.equal(prediction.forecastsByEngine[prediction.pointEngine].pointMs, prediction.pointMs);
+});

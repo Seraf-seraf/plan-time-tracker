@@ -247,6 +247,20 @@ try {
       await page.screenshot({path:resolve(artifacts,'atlm-hybrid-'+engine.toLowerCase()+'-'+width+'.png'),fullPage:true});
     }
   }
+  estimate = estimateFor(PLAN);
+  estimate.serverEstimation.pointEngine = 'RIDGE';
+  estimate.forecastsByEngine = {
+    OLS: { status: 'UNAVAILABLE', pointMs: null, unavailableReason: 'RANK_DEFICIENT' },
+    RIDGE: { status: 'AVAILABLE', pointMs: 120_000, unavailableReason: null },
+    BAYESIAN: { status: 'AVAILABLE', pointMs: 0, unavailableReason: null },
+  };
+  await refreshPlan();
+  assert.deepEqual(await forecast().locator('[data-engine] dt').allTextContents(), ['OLS', 'Ridge', 'Bayesian']);
+  assert.match(await forecast().locator('[data-engine="OLS"]').innerText(), /Недоступно.*недостаточно/s);
+  assert.match(await forecast().locator('[data-engine="RIDGE"]').innerText(), /2 мин · Основной/);
+  assert.match(await forecast().locator('[data-engine="BAYESIAN"]').innerText(), /0 мин/);
+  assert.match(await forecast().innerText(), /Интервал основного прогноза/);
+
   for(const k of [0,1,4]) {
     estimate=estimateFor(PLAN);estimate.serverEstimation.accuracy='EXPERIMENTAL';estimate.serverEstimation.sampleCount=k+1;
     estimate.serverEstimation.evaluation={validationStatus:"EXPERIMENTAL",pointCaseCount:k,caseCount:k,maeMs:k?0:null};
@@ -537,6 +551,8 @@ try {
   await history.getByRole('button', { name: 'Показать ' + fullFitId, exact: true }).click();
   await quality.getByText('Планов в финальном обучении 61', { exact: true }).waitFor();
   await report.getByRole('heading', { name: 'Выданные прогнозы', exact: true }).waitFor();
+  await report.getByRole('heading', { name: 'Качество по методам', exact: true }).waitFor();
+  await report.getByRole('heading', { name: 'Сравнение трёх методов на одних и тех же планах' }).waitFor();
   await report.getByText('По этой ревизии пока нет завершённых планов с выданным прогнозом.', { exact: true }).waitFor();
   await control.waitFor({ state: 'hidden' });
   await reportPicker.waitFor({ state: 'hidden' });

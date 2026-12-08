@@ -457,6 +457,9 @@ test("forecast diagnostics explain missing inputs and freeze calculation availab
     const cold=value(await mcp(c,"EstimatePlanTime",await argsFor(c)));
     assert.equal(cold.diagnostics.code,"COLLECTING_DATA");
     assert.match(cold.diagnostics.message,/модель прогноза/i);
+    assert.deepEqual(Object.keys(cold.forecastsByEngine), ['OLS', 'RIDGE', 'BAYESIAN']);
+    assert.ok(Object.values(cold.forecastsByEngine).every(item =>
+      item.status === 'UNAVAILABLE' && item.pointMs === null && item.unavailableReason === 'COLLECTING_DATA'));
     await assessForStart(c);
     await ok(c,"StartPlan",{planId:PLAN},0);
     for(const [statusName,version] of [["RUNNING",1],["PAUSED",2],["RUNNING",3]]){
@@ -623,6 +626,12 @@ test("current PLANNED reads latest input without predictionRequest and refuses c
   const unknown=atlmTask();unknown.workUnits=null;unknown.unknownReasons.workUnits="Unknown";
   const revised=await atlmAssessment(c,PLAN);await ok(c,"RecordAssessment",revised,0);
   const latest=value(await mcp(c,"GetSavedEstimate",{planId:PLAN}));
+  const draft = value(await mcp(c, 'GetTaskAssessment', { planId: PLAN, assessmentId: revised.assessmentId }));
+  assert.equal(draft.assessmentReadiness.status, 'INCOMPLETE');
+  assert.equal(draft.assessment.serverEstimation, undefined);
+  assert.equal(draft.assessment.forecastsByEngine.OLS.unavailableReason, 'FORECAST_NOT_REQUESTED');
+  assert.equal(c.db.sqlite.prepare('SELECT count(*) AS count FROM plan_estimation_inputs WHERE plan_id=?')
+    .get(PLAN).count, 0);
   assert.equal(latest.assessmentId,revised.assessmentId);
   assert.equal(latest.serverEstimation.unavailableReason,"ASSESSMENT_INCOMPLETE");assert.equal(latest.serverEstimation.pointMs,null);
  }finally{c.close();}

@@ -37,9 +37,13 @@ import {
   ATLM_FEATURE_VERSION,
   ATLM_METHOD,
   ATLM_POLICY_VERSION,
+  ATLM_POINT_ENGINES,
   V4_TASK_MAX_BYTES,
   atlmUnavailableInterval,
   normalizeAgentTask,
+  recordedEngineForecasts,
+  unavailableEngineForecasts,
+  withRecordedEngineForecasts,
   validateAssessmentValue,
 } from '../atlm/model.js';
 import {
@@ -235,6 +239,14 @@ async function assessmentView(db, ownerId, row) {
   const digest = target
     ? 'sha256:' + (await hashCommandInput(JSON.parse(target.requirements_json)))
     : null;
+  const assessment = JSON.parse(row.assessment_json);
+  if (assessment.serverEstimation) {
+    assessment.serverEstimation = withRecordedEngineForecasts(assessment.serverEstimation);
+  }
+  if (row.step_id === null) {
+    assessment.forecastsByEngine = assessment.serverEstimation?.forecastsByEngine
+      ?? assessment.forecastsByEngine ?? recordedEngineForecasts(null);
+  }
   return {
     sequence: row.sequence,
     assessmentId: row.assessment_id,
@@ -245,7 +257,7 @@ async function assessmentView(db, ownerId, row) {
     authorId: row.author_id,
     recordedAt: row.recorded_at,
     assessmentReadiness: await assessmentReadiness(
-      JSON.parse(row.assessment_json),
+      assessment,
       row.requirements_digest,
       digest,
     ),
@@ -253,7 +265,7 @@ async function assessmentView(db, ownerId, row) {
     currentRequirementsDigest: digest,
     needsRevision: digest !== row.requirements_digest,
     requirements: JSON.parse(row.requirements_json),
-    assessment: { formatVersion: 1, ...JSON.parse(row.assessment_json) },
+    assessment: { formatVersion: 1, ...assessment },
   };
 }
 
@@ -649,6 +661,8 @@ async function executeTrackerCommand(db, identity, envelope, channel, nowMs) {
           predictionPreparationError = error.code;
         else throw error;
       }
+    } else if (input.stepId === undefined) {
+      storedInput = { ...storedInput, forecastsByEngine: unavailableEngineForecasts('FORECAST_NOT_REQUESTED') };
     }
     const assessmentJson = JSON.stringify(storedInput);
     if (new TextEncoder().encode(assessmentJson).length > V4_TASK_MAX_BYTES)
@@ -980,7 +994,8 @@ async function executeCommand(db, identity, envelope, channel, nowMs) {
                 status: 'UNAVAILABLE',
                 pointMs: null,
                 method: { ...ATLM_METHOD },
-                modelId: null,
+                modelId: start.active_model_id,
+                ...(start.active_model_id ? { modelRevisionId: start.active_model_id } : {}),
                 modelVersion: null,
                 calculatedAt: nowMs,
                 requirementsDigest,
@@ -991,6 +1006,7 @@ async function executeCommand(db, identity, envelope, channel, nowMs) {
                 pointEngine: null,
                 interval: atlmUnavailableInterval('BAYESIAN_PREDICTIVE', error.code),
                 unavailableReason: error.code,
+                forecastsByEngine: unavailableEngineForecasts(error.code),
                 diagnostics: atlmDiagnostics(error.code),
               },
             },
@@ -1481,7 +1497,15 @@ async function readTrackerCapabilities(db, ownerId) {
         agentTaskSchema: AGENT_TASK_SCHEMA,
         metric: 'PLAN_ACTIVE',
         policyVersion: ATLM_POLICY_VERSION,
-        engines: ['OLS', 'RIDGE', 'BAYESIAN'],
+        engines: [...ATLM_POINT_ENGINES],
+        pointForecasts: {
+          field: 'forecastsByEngine',
+          primaryEngineField: 'pointEngine',
+          fields: ['status', 'pointMs', 'unavailableReason'],
+          unavailableLabel: 'Недоступно',
+          notRecordedReason: 'METHOD_FORECAST_NOT_RECORDED',
+          displayInstructions: 'Покажите OLS, Ridge и Bayesian в этом порядке. Для каждого укажите время или «Недоступно» с причиной. Пометьте «Основной» только метод из pointEngine. Историческую медиану и интервал основного прогноза показывайте отдельно.',
+        },
         intervalEngines: ['BAYESIAN_PREDICTIVE', 'BAYES_QUANTILE'],
         execution: {
           environmentId: {

@@ -1,7 +1,10 @@
 import {
   appError, checkTimeZone, dbAll, dbFirst, hashCommandInput, inclusiveDateRange, parseColumn,
 } from '../shared/index.js';
-import { summarizeAtlmV4Metrics } from './model.js';
+import {
+  ATLM_POINT_ENGINES, atlmEngineFitStatuses, recordedEngineForecasts, recordedPointEngine,
+  summarizeAtlmV4Metrics, summarizeEngineForecasts,
+} from './model.js';
 import { readAtlmSampleRefreshStatus } from './sample-refresh.js';
 import { readAtlmServingState } from './serving.js';
 import {
@@ -171,6 +174,7 @@ function metricsSummary(cases) {
     forecastAvailability: availability(cases.filter(item => item.pointMs !== null).length, cases.length),
     intervalAvailability: availability(cases.filter(item => item.interval.status === 'AVAILABLE').length, cases.length),
     metrics,
+    ...summarizeEngineForecasts(cases),
   };
 }
 
@@ -201,11 +205,17 @@ function compactInterval(interval, pointMs, defaultReason = 'INTERVAL_NOT_RECORD
 }
 
 function caseView({ planId, title, finishedAt, actualMs, pointMs, interval, scoringExclusionReason,
-  forecastIdentity, pointUnavailableReason, eligibility, reasons, scopeChanged, rowId }) {
+  forecastIdentity, forecast, pointUnavailableReason, eligibility, reasons, scopeChanged, rowId }) {
+  const forecastsByEngine = recordedEngineForecasts(forecast);
+  const signedErrorsByEngine = Object.fromEntries(ATLM_POINT_ENGINES.map(engine => [
+    engine, scoringExclusionReason === null && actualMs !== null && forecastsByEngine[engine].status === 'AVAILABLE'
+      ? forecastsByEngine[engine].pointMs - actualMs : null,
+  ]));
   return {
     rowId, planId, title, finishedAt, actualMs, pointMs, interval,
     signedErrorMs: scoringExclusionReason === null && pointMs !== null && actualMs !== null ? pointMs - actualMs : null,
-    ...forecastIdentity, pointUnavailableReason, eligibility, reasons, scopeChanged, scoringExclusionReason,
+    ...forecastIdentity, pointEngine: recordedPointEngine(forecast), forecastsByEngine, signedErrorsByEngine,
+    pointUnavailableReason, eligibility, reasons, scopeChanged, scoringExclusionReason,
   };
 }
 
@@ -268,6 +278,8 @@ async function issuedCases(db, ownerId, revisionId, period, watermark) {
       json_extract(forecast_json,'$.pointMs') AS point_ms,json_extract(forecast_json,'$.interval') AS interval,
       json_extract(forecast_json,'$.method.id') AS method,
       json_extract(forecast_json,'$.status') AS forecast_status,
+      coalesce(json_extract(forecast_json,'$.pointEngine'),json_extract(forecast_json,'$.hybrid.usedEngine')) AS point_engine,
+      json_extract(forecast_json,'$.forecastsByEngine') AS engine_forecasts,
       json_extract(forecast_json,'$.calculatedAt') AS calculated_at,
       json_extract(forecast_json,'$.unavailableReason') AS unavailable_reason
     FROM identified WHERE (?8 IS NULL OR model_revision_id=?8) ORDER BY finished_at DESC,plan_id DESC`,
@@ -281,14 +293,20 @@ async function issuedCases(db, ownerId, revisionId, period, watermark) {
     else if (actualMs === null) exclusion ??= 'INCOMPLETE_MEASUREMENT';
     else if (!row.scope_known && (exclusion === null || exclusion === 'SCOPE_CHANGED')) exclusion = 'SCOPE_UNKNOWN';
     const pointMs = row.forecast_status === 'AVAILABLE' && nonnegative(row.point_ms) ? row.point_ms : null;
-    if (pointMs !== null && (!nonnegative(row.calculated_at) || !nonnegative(row.first_started_at)
+    const forecast = row.forecast_recorded ? {
+      status: row.forecast_status, pointMs, pointEngine: row.point_engine, method: { id: row.method },
+      forecastsByEngine: parseColumn(row.engine_forecasts, null),
+    } : null;
+    const hasEnginePoint = Object.values(recordedEngineForecasts(forecast))
+      .some(item => item.status === 'AVAILABLE');
+    if ((pointMs !== null || hasEnginePoint) && (!nonnegative(row.calculated_at) || !nonnegative(row.first_started_at)
       || row.calculated_at > row.first_started_at)) exclusion ??= 'ISSUED_TIME_UNVERIFIED';
     const pointUnavailableReason = pointMs === null
       ? evidenceCode(row.unavailable_reason, row.forecast_recorded ? 'FORECAST_UNAVAILABLE' : 'FORECAST_NOT_RECORDED') : null;
     const interval = compactInterval(parseColumn(row.interval, null), pointMs, pointUnavailableReason ?? undefined);
     return caseView({
       rowId: row.plan_id, planId: row.plan_id, title: row.title, finishedAt: row.finished_at,
-      actualMs, pointMs, interval, scoringExclusionReason: exclusion,
+      actualMs, pointMs, interval, scoringExclusionReason: exclusion, forecast,
       forecastIdentity: { modelRevisionId: row.model_revision_id, method: row.method },
       pointUnavailableReason, eligibility: row.eligibility,
       reasons: exclusion && !reasons.includes(exclusion) ? [...reasons, exclusion] : reasons,
@@ -302,23 +320,38 @@ async function issuedEvidence(ownerId, revisionId, period, watermark, cases) {
   return {
     evidenceId: await seal(ownerId, issuedSelector(revisionId, period), watermark),
     kind: 'ISSUED_FORECASTS', origin: 'ISSUED', source: 'issued', modelRevisionId: revisionId,
-    status: summary.metrics?.pointCaseCount ? 'AVAILABLE' : 'UNAVAILABLE', asOf: watermark[4],
+    status: summary.metrics?.pointCaseCount || Object.values(summary.engines).some(engine => engine.caseCount)
+      ? 'AVAILABLE' : 'UNAVAILABLE', asOf: watermark[4],
     sourceDataVersion: watermark[3], summary, limitations: [],
   };
 }
 
 async function evaluationEntries(db, ownerId, revision) {
-  const row = await dbFirst(db, `SELECT m.evaluation_json,s.source_data_version
+  const fitFields = ATLM_POINT_ENGINES.flatMap(engine => {
+    const name = engine.toLowerCase();
+    return ['status', 'reason'].map(field =>
+      `json_extract(m.artifact_json,'$.candidates.${name}.${field}') AS ${name}_${field}`);
+  }).join(',');
+  const row = await dbFirst(db, `SELECT m.evaluation_json,s.source_data_version,${fitFields}
     FROM estimation_model_revisions m
     LEFT JOIN estimation_dataset_revisions d USING(owner_id,dataset_revision_id)
     LEFT JOIN estimation_training_snapshots s ON s.owner_id=d.owner_id AND s.snapshot_id=d.snapshot_id
     WHERE m.owner_id=? AND m.model_revision_id=?`, ownerId, revision.modelRevisionId);
+  const fits = Object.fromEntries(ATLM_POINT_ENGINES.flatMap(engine => {
+    const name = engine.toLowerCase();
+    const status = row?.[name + '_status'];
+    return ['AVAILABLE', 'UNAVAILABLE'].includes(status)
+      ? [[name, { status, reason: row[name + '_reason'] }]] : [];
+  }));
+  const artifactFits = Object.keys(fits).length
+    ? atlmEngineFitStatuses(fits, 'MODEL_FIT_NOT_RECORDED') : null;
   const raw = row?.evaluation_json;
-  if (!raw) return { entries: [], trainingEvaluation: null };
+  if (!raw) return { entries: [], trainingEvaluation: null, engineFits: artifactFits };
   const report = JSON.parse(raw);
   const { protocolVersion } = report;
+  const engineFits = artifactFits ?? report.engineFits ?? null;
   if (atlmTeacherFitOnlyProtocol(protocolVersion)) {
-    return { entries: [], trainingEvaluation: null, protocolVersion };
+    return { entries: [], trainingEvaluation: null, protocolVersion, engineFits };
   }
   const digest = await hashCommandInput(raw);
   const et = [];
@@ -336,6 +369,9 @@ async function evaluationEntries(db, ownerId, revision) {
         forecastAvailability: availability(mode.summary.forecastAvailability?.numerator, mode.summary.forecastAvailability?.denominator),
         intervalAvailability: availability(mode.summary.intervalAvailability?.numerator, mode.summary.intervalAvailability?.denominator),
         metrics: safeMetrics(mode.summary.metrics),
+        ...summarizeEngineForecasts((mode.cases ?? []).map(row => ({
+          ...row, forecastsByEngine: recordedEngineForecasts(evaluationCaseForecast(row)),
+        }))),
       };
       const paired = perPlan && Array.isArray(mode.paired?.rowIds) ? {
         rowCount: mode.paired.rowIds.length, candidate: safeMetrics(mode.paired.candidate),
@@ -361,6 +397,10 @@ async function evaluationEntries(db, ownerId, revision) {
         rowCount: report.all.cases, groupCount: report.all.groups, excludedFromScoringCount: null,
         forecastAvailability: availability(metrics?.pointCaseCount, report.all.cases),
         intervalAvailability: availability(metrics?.intervalCaseCount, report.all.cases), metrics,
+        ...summarizeEngineForecasts(cases.map(row => ({
+          ...row, scoringExclusionReason: row.scoringExclusionReason ?? null,
+          forecastsByEngine: recordedEngineForecasts(evaluationCaseForecast(row)),
+        }))),
       },
       cases,
     });
@@ -382,7 +422,7 @@ async function evaluationEntries(db, ownerId, revision) {
       limitations: [entry.reason, !entry.cases.length && entry.summary.rowCount ? 'CASES_NOT_RECORDED' : null].filter(Boolean),
     },
   })));
-  return { entries, trainingEvaluation };
+  return { entries, trainingEvaluation, engineFits };
 }
 
 function recordedText(value) {
@@ -399,6 +439,15 @@ function evaluationIssuedIdentity(row, source) {
     modelId: recordedText(source ? forecast?.modelId : row.issuedModelId),
     modelRevision: nonnegative(revisionNumber) ? revisionNumber : null,
     method: recordedText(forecast?.method?.id),
+  };
+}
+
+function evaluationCaseForecast(row) {
+  return {
+    status: row.pointStatus ?? (nonnegative(row.pointMs) ? 'AVAILABLE' : 'UNAVAILABLE'),
+    pointMs: row.pointMs,
+    pointEngine: row.pointEngine ?? row.revised?.pointEngine,
+    forecastsByEngine: row.forecastsByEngine ?? row.revised?.forecastsByEngine,
   };
 }
 
@@ -423,6 +472,7 @@ async function evaluationCasePage(db, ownerId, revision, entry, position, limit)
       rowId: row.rowId ?? row.planId, planId: row.planId, title: row.title ?? source?.title ?? row.planId,
       finishedAt: Object.hasOwn(row, 'finishedAt') ? row.finishedAt : source?.finished_at ?? null,
       actualMs, pointMs, interval: compactInterval(row.interval ?? row.revised?.interval, pointMs),
+      forecast: evaluationCaseForecast(row),
       forecastIdentity: issued ? evaluationIssuedIdentity(row, source)
         : { modelRevisionId: revision.modelRevisionId, method: 'ATLM' },
       pointUnavailableReason: pointMs === null ? evidenceCode(row.pointUnavailableReason ?? row.revised?.reason, 'FORECAST_UNAVAILABLE') : null,
@@ -489,7 +539,7 @@ async function readAtlmModelRevisions(db, ownerId, args, nowMs) {
     const detailRevision = evaluation.protocolVersion === undefined
       ? revision
       : { ...revision, protocolVersion: evaluation.protocolVersion };
-    return { ...state, revision: detailRevision, dataSummary, evidence: [issued, ...evaluation.entries.map(entry => entry.evidence)],
+    return { ...state, revision: detailRevision, dataSummary, engineFits: evaluation.engineFits ?? null, evidence: [issued, ...evaluation.entries.map(entry => entry.evidence)],
       trainingEvaluation: evaluation.trainingEvaluation };
   }
   const limit = pageSize(args.limit);

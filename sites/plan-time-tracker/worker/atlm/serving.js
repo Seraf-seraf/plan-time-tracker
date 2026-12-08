@@ -1,5 +1,5 @@
 import { appError, dbFirst, messageFor, parseColumn } from '../shared/index.js';
-import { ATLM_FEATURE_VERSION, ATLM_METHOD, predictAtlm } from './model.js';
+import { ATLM_FEATURE_VERSION, ATLM_METHOD, predictAtlm, unavailableEngineForecasts } from './model.js';
 import { readAtlmSampleRefreshStatus } from './sample-refresh.js';
 
 function atlmDiagnostics(code, facts = {}) {
@@ -67,6 +67,8 @@ function atlmDiagnostics(code, facts = {}) {
     INVALID_ARTIFACT: 'Сохранённая модель повреждена или не соответствует текущей версии.',
     SOURCES_PENDING: 'Трекер обновляет сведения о завершённых планах.',
     SOURCE_REFRESH_FAILED: 'Трекеру не удалось обновить часть исходных сведений.',
+    FORECAST_NOT_REQUESTED: 'Расчёт прогноза не запрошен.',
+    METHOD_FORECAST_NOT_RECORDED: 'Прогноз метода не был записан',
     SOURCE_UNAVAILABLE: 'Источник исходных данных или сохранённой модели недоступен.',
     LEASE_EXPIRED: 'Попытка обучения не завершилась в отведённое время.',
   };
@@ -145,6 +147,7 @@ async function predictWithActiveModel(db, ownerId, features, nowMs) {
       status: 'UNAVAILABLE', pointMs: null, modelId: null, modelVersion: null,
       sampleCount: 0, evaluation: null, unavailableReason: reason, accuracy: 'NOT_VALIDATED',
       diagnostics: atlmDiagnostics(reason),
+      forecastsByEngine: unavailableEngineForecasts(reason),
     };
   }
   let artifact;
@@ -169,6 +172,7 @@ async function predictWithActiveModel(db, ownerId, features, nowMs) {
     ...(model.model_revision === null ? {} : { modelRevision: model.model_revision }),
     sampleCount: model.sample_count,
     evaluation,
+    forecastsByEngine: prediction.forecastsByEngine,
     accuracy: evaluation?.validationStatus === 'HISTORICALLY_EVALUATED'
       ? 'HISTORICALLY_EVALUATED' : 'EXPERIMENTAL',
   };

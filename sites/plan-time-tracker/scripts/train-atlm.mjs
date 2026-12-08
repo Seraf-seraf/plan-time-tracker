@@ -11,6 +11,8 @@ import {
   ATLM_MAX_ROWS,
   ATLM_METHOD,
   atlmFitCandidates,
+  atlmFitDiagnostic,
+  atlmEngineFitStatuses,
   atlmReconstructResidual,
   atlmReplayPolicyCase,
   fitAtlmResidualQuantiles,
@@ -107,7 +109,10 @@ async function fitDevelopment(fitRows, fitReference, historyFor, replay) {
   const candidates = await atlmFitCandidates(fitRows);
   const selection = selectHybridEngine(candidates, replay.baseCases);
   if (selection.status === 'UNAVAILABLE') {
-    return { fit: selection, calibration: null };
+    const diagnostics = Object.fromEntries(Object.entries(candidates).map(([name, fit]) => [
+      name, atlmFitDiagnostic(fit),
+    ]));
+    return { fit: { ...selection, candidates: diagnostics }, calibration: null };
   }
   const residuals = [];
   if (selection.selectedEngine !== 'MEDIAN' && candidates.bayesian.status === 'AVAILABLE') {
@@ -153,6 +158,7 @@ function replayCaseArguments(item) {
     trainRowCount: item.trainSampleCount,
     trainDigest: item.trainDatasetDigest,
     medianPointMs: item.median.pointMs,
+    includeEngineForecasts: true,
     fallbackReason: item.prediction.pointEngine === 'MEDIAN'
       ? (item.decision.selectedEngine === 'MEDIAN' ? item.decision.reason : item.atlm.reason)
       : item.prediction.hybrid?.fallbackReason ?? null,
@@ -200,6 +206,7 @@ async function trainFitOnly(fitRows, protocol, recipe, input, codeRef) {
   const evaluation = {
     schemaVersion: 1, protocolVersion,
     metric: 'PLAN_ACTIVE', unit: 'ms', split, modes: {}, rowDecisions,
+    engineFits: atlmEngineFitStatuses(fit.candidates, fit.reason),
   };
   const provenance = {
     trainerVersion: protocolVersion,
@@ -263,19 +270,19 @@ async function train(dataset, trainingRows, recipe, input, codeRef) {
   const actualCase = (rowId, args) => {
     const row = rowsById.get(rowId);
     return fullFit
-      ? atlmTeacherRollingCase(row, 'ACTUAL', args)
-      : atlmTeacherCase(row, { ...args, featureBasis: 'ACTUAL' });
+      ? atlmTeacherRollingCase(row, 'ACTUAL', { ...args, includeEngineForecasts: true })
+      : atlmTeacherCase(row, { ...args, featureBasis: 'ACTUAL', includeEngineForecasts: true });
   };
   const rollingCases = overFitLimit
     ? fitRowIds.map((rowId) => actualCase(rowId, { prediction: fit }))
     : replay.cases.map((item) => actualCase(item.sampleId, replayCaseArguments(item)));
   if (fullFit && overFitLimit) {
     plannedCases = fitRowIds.map((rowId) =>
-      atlmTeacherRollingCase(rowsById.get(rowId), 'PLANNED', { prediction: fit }));
+      atlmTeacherRollingCase(rowsById.get(rowId), 'PLANNED', { prediction: fit, includeEngineForecasts: true }));
   }
   const holdoutMode = (basis) => summarizeAtlmTeacherMode(
-    holdoutRows.map((row) => atlmTeacherHoldoutCase(row, basis, artifact, fitReference, holdoutReason)),
-    { reason: holdoutReason },
+    holdoutRows.map((row) => atlmTeacherHoldoutCase(row, basis, artifact, fitReference, holdoutReason, true)),
+    { reason: holdoutReason, includeEngineForecasts: true },
   );
   const evaluation = {
     schemaVersion: 1,
@@ -283,24 +290,25 @@ async function train(dataset, trainingRows, recipe, input, codeRef) {
     metric: 'PLAN_ACTIVE',
     unit: 'ms',
     split,
+    engineFits: atlmEngineFitStatuses(fit.candidates, fit.reason),
     modes: {
       ...(fullFit ? {
         ROLLING_PLAN_ACTUAL: summarizeAtlmTeacherMode(rollingCases, {
-          includeGroups: false, reason: overFitLimit ? fit.reason : null,
+          includeGroups: false, reason: overFitLimit ? fit.reason : null, includeEngineForecasts: true,
         }),
         ROLLING_PLAN_PLANNED: summarizeAtlmTeacherMode(plannedCases, {
-          includeGroups: false, reason: overFitLimit ? fit.reason : null,
+          includeGroups: false, reason: overFitLimit ? fit.reason : null, includeEngineForecasts: true,
         }),
       } : {
         ROLLING_GROUPED_ACTUAL: summarizeAtlmTeacherMode(rollingCases, {
-          reason: overFitLimit ? fit.reason : null,
+          reason: overFitLimit ? fit.reason : null, includeEngineForecasts: true,
         }),
         INTERNAL_HOLDOUT_ACTUAL: holdoutMode('ACTUAL'),
         INTERNAL_HOLDOUT_PLANNED: holdoutMode('PLANNED'),
       }),
       ISSUED_FORECASTS: summarizeAtlmTeacherMode(
-        selectedRowIds.map((rowId) => atlmTeacherIssuedCase(rowsById.get(rowId), { includeGroups: !fullFit })),
-        { includeMedian: false, includeGroups: !fullFit },
+        selectedRowIds.map((rowId) => atlmTeacherIssuedCase(rowsById.get(rowId), { includeGroups: !fullFit, includeEngineForecasts: true })),
+        { includeMedian: false, includeGroups: !fullFit, includeEngineForecasts: true },
       ),
     },
     rowDecisions,
@@ -358,6 +366,7 @@ function trainingOutput(input, fit, evaluation, provenance, calibration) {
     diagnostics: {
       pointSelection: fit.selection ?? null,
       candidates: fit.candidates ?? null,
+      engineFits: evaluation.engineFits,
       intervalSelection: artifact?.intervalSelection ?? null,
       calibration,
       fitLimit: fit.limit ?? null,

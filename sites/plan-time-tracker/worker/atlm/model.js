@@ -48,6 +48,129 @@ function atlmUnavailable(reason, details = {}) {
   return { status: 'UNAVAILABLE', pointMs: null, reason, ...details };
 }
 
+const ATLM_POINT_ENGINES = Object.freeze(['OLS', 'RIDGE', 'BAYESIAN']);
+const METHOD_FORECAST_NOT_RECORDED = 'METHOD_FORECAST_NOT_RECORDED';
+
+function engineForecast(forecast, unavailableReason) {
+  if (forecast?.status === 'AVAILABLE' && isNonnegativeSafeInteger(forecast.pointMs)) {
+    return { status: 'AVAILABLE', pointMs: forecast.pointMs, unavailableReason: null };
+  }
+  return {
+    status: 'UNAVAILABLE', pointMs: null,
+    unavailableReason: forecast?.unavailableReason ?? forecast?.reason ?? unavailableReason,
+  };
+}
+
+function unavailableEngineForecasts(reason) {
+  return Object.fromEntries(ATLM_POINT_ENGINES.map(engine => [engine, engineForecast(null, reason)]));
+}
+
+function atlmEngineFitStatuses(candidates, reason) {
+  return Object.fromEntries(ATLM_POINT_ENGINES.map(engine => {
+    const fit = candidates?.[engine.toLowerCase()];
+    return [engine, {
+      status: fit?.status ?? 'UNAVAILABLE',
+      unavailableReason: fit?.status === 'AVAILABLE' ? null : fit?.reason ?? reason,
+    }];
+  }));
+}
+
+function validEngineForecasts(forecasts) {
+  return atlmExactKeys(forecasts, ATLM_POINT_ENGINES) && ATLM_POINT_ENGINES.every(engine => {
+    const entry = forecasts[engine];
+    return atlmExactKeys(entry, ['status', 'pointMs', 'unavailableReason'])
+      && (entry.status === 'AVAILABLE'
+        ? isNonnegativeSafeInteger(entry.pointMs) && entry.unavailableReason === null
+        : entry.status === 'UNAVAILABLE' && entry.pointMs === null
+          && typeof entry.unavailableReason === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(entry.unavailableReason));
+  });
+}
+
+function independentEngineForecasts(predictions) {
+  return Object.fromEntries(ATLM_POINT_ENGINES.map(engine => [
+    engine, engineForecast(predictions[engine.toLowerCase()], 'INVALID_PREDICTION'),
+  ]));
+}
+
+function recordedPointEngine(forecast) {
+  const engine = forecast?.pointEngine ?? forecast?.hybrid?.usedEngine;
+  if (engine != null) return engine;
+  if (forecast?.method?.id === ATLM_RIDGE_METHOD.id) return 'RIDGE';
+  return null;
+}
+
+function recordedEngineForecasts(forecast) {
+  const engine = recordedPointEngine(forecast);
+  const results = unavailableEngineForecasts(METHOD_FORECAST_NOT_RECORDED);
+  if (ATLM_POINT_ENGINES.includes(engine) && forecast.status === 'AVAILABLE'
+    && isNonnegativeSafeInteger(forecast.pointMs)) {
+    results[engine] = engineForecast(forecast, METHOD_FORECAST_NOT_RECORDED);
+  }
+  for (const key of ATLM_POINT_ENGINES) {
+    const result = forecast?.forecastsByEngine?.[key];
+    if (result) results[key] = engineForecast(result, METHOD_FORECAST_NOT_RECORDED);
+  }
+  return results;
+}
+
+function withRecordedEngineForecasts(forecast) {
+  return forecast == null ? null : {
+    ...forecast, pointEngine: recordedPointEngine(forecast), forecastsByEngine: recordedEngineForecasts(forecast),
+  };
+}
+
+const WITHOUT_ENGINE_ATTEMPT = new Set([
+  'FORECAST_NOT_REQUESTED', 'UNSUPPORTED_FORECAST_SCOPE', 'MISSING_FEATURES', 'MISSING_REQUIRED_FEATURES', 'INVALID_FEATURES',
+  'ASSESSMENT_REQUIRED', 'ASSESSMENT_INCOMPLETE', 'ASSESSMENT_INVALID', 'ASSESSMENT_SCHEMA_OUTDATED',
+  'ASSESSMENT_CONTEXT_CHANGED', 'COLLECTING_DATA', 'SOURCES_PENDING', 'SOURCE_REFRESH_FAILED',
+  'MODEL_INVALIDATED', 'MODEL_SOURCE_MISSING', 'SOURCE_UNAVAILABLE', 'HISTORY_RESET', 'PLAN_DELETED',
+  'SCOPE_CHANGED', 'SCOPE_CHANGE_UNKNOWN', 'PLANNED_FEATURES_UNAVAILABLE', 'ARTIFACT_UNAVAILABLE',
+]);
+
+function summarizeEngineForecasts(cases) {
+  const comparable = cases.filter(item => item.scoringExclusionReason === null
+    && isNonnegativeSafeInteger(item.actualMs));
+  const common = comparable.filter(item => ATLM_POINT_ENGINES.every(
+    engine => item.forecastsByEngine[engine].status === 'AVAILABLE'));
+  const metrics = (items, engine) => {
+    const scored = items.filter(item => item.forecastsByEngine[engine].status === 'AVAILABLE');
+    const errors = scored.map(item => item.forecastsByEngine[engine].pointMs - item.actualMs);
+    const absoluteErrors = errors.map(Math.abs);
+    const absoluteSum = atlmSum(absoluteErrors);
+    const actualSum = atlmSum(scored.map(item => item.actualMs));
+    const signedSum = atlmSum(errors);
+    return {
+      caseCount: scored.length,
+      maeMs: scored.length ? absoluteSum / scored.length : null,
+      medaeMs: median(absoluteErrors),
+      wapePercent: actualSum > 0 ? 100 * absoluteSum / actualSum : null,
+      meanSignedErrorMs: scored.length ? signedSum / scored.length : null,
+      signedBiasPercent: actualSum > 0 ? 100 * signedSum / actualSum : null,
+    };
+  };
+  return {
+    engines: Object.fromEntries(ATLM_POINT_ENGINES.map(engine => {
+      const forecasts = cases.map(item => item.forecastsByEngine[engine]);
+      const availableCount = forecasts.filter(item => item.status === 'AVAILABLE').length;
+      const notRecordedCount = forecasts.filter(
+        item => item.unavailableReason === METHOD_FORECAST_NOT_RECORDED).length;
+      const notAttemptedCount = forecasts.filter(
+        item => WITHOUT_ENGINE_ATTEMPT.has(item.unavailableReason)).length;
+      const denominator = forecasts.length - notRecordedCount - notAttemptedCount;
+      return [engine, {
+        forecastAvailability: { numerator: availableCount, denominator },
+        unavailableCount: denominator - availableCount,
+        notRecordedCount, notAttemptedCount,
+        ...metrics(comparable, engine),
+      }];
+    })),
+    commonCohort: {
+      caseCount: common.length,
+      engines: Object.fromEntries(ATLM_POINT_ENGINES.map(engine => [engine, metrics(common, engine)])),
+    },
+  };
+}
+
 function atlmCompareId(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -734,6 +857,7 @@ async function atlmReplayPolicyCase(
           : 'MEDIAN'
         : null,
     interval,
+    forecastsByEngine: independentEngineForecasts(base),
   };
   const result = { ...base, decision, atlm, prediction, intervalCandidates, intervalDecision };
   if (targetFeatures === null) {
@@ -972,13 +1096,14 @@ async function fitHybridAtlm(
   if (sorted.length < 2)
     return atlmUnavailable('INSUFFICIENT_DATA', { sampleCount: sorted.length });
   candidates ||= await atlmFitCandidates(sorted);
-  selection ||= selectHybridEngine(candidates, []);
-  if (!atlmSelectionValid(selection)) return atlmUnavailable('INVALID_PROTOCOL');
   const diagnostics = {
     ols: atlmFitDiagnostic(candidates.ols),
     ridge: atlmFitDiagnostic(candidates.ridge),
     bayesian: atlmFitDiagnostic(candidates.bayesian),
   };
+  const unavailable = reason => atlmUnavailable(reason, { candidates: diagnostics });
+  selection ||= selectHybridEngine(candidates, []);
+  if (!atlmSelectionValid(selection)) return unavailable('INVALID_PROTOCOL');
   if (selection.selectedEngine === 'MEDIAN') {
     const reason = [candidates.ridge, candidates.bayesian, candidates.ols].some(
       (candidate) => candidate.status === 'AVAILABLE',
@@ -995,15 +1120,15 @@ async function fitHybridAtlm(
   if (chosen.status !== 'AVAILABLE')
     return atlmUnavailable(chosen.reason, { candidates: diagnostics, selection });
   if (residualQuantiles !== null && !atlmResidualQuantilesValid(residualQuantiles))
-    return atlmUnavailable('INVALID_ARTIFACT');
+    return unavailable('INVALID_ARTIFACT');
   const trainingPlans = new Set(sorted.map((row) => row.planId));
   if (
     residualQuantiles !== null &&
     residualQuantiles.models[0].manifest.some((planId) => !trainingPlans.has(planId))
   )
-    return atlmUnavailable('INVALID_ARTIFACT');
+    return unavailable('INVALID_ARTIFACT');
   if (residualQuantiles !== null) {
-    if (typeof calibrationHistory !== 'function') return atlmUnavailable('INVALID_ARTIFACT');
+    if (typeof calibrationHistory !== 'function') return unavailable('INVALID_ARTIFACT');
     const reconstructed = [];
     for (const planId of residualQuantiles.models[0].manifest) {
       const target = sorted.find((row) => row.planId === planId);
@@ -1017,7 +1142,7 @@ async function fitHybridAtlm(
         canonical(residual.features) !== canonical(target.features) ||
         !Number.isFinite(residual.residual)
       )
-        return atlmUnavailable('INVALID_ARTIFACT');
+        return unavailable('INVALID_ARTIFACT');
       reconstructed.push(residual);
     }
     reconstructed.sort((a, b) => atlmCompareId(a.planId, b.planId));
@@ -1025,7 +1150,7 @@ async function fitHybridAtlm(
       'sha256:' + (await hashCommandInput(reconstructed)) !==
       residualQuantiles.models[0].datasetDigest
     )
-      return atlmUnavailable('INVALID_ARTIFACT');
+      return unavailable('INVALID_ARTIFACT');
   }
   intervalSelection ||= selectAtlmIntervalEngine(
     {
@@ -1040,7 +1165,7 @@ async function fitHybridAtlm(
     !atlmIntervalSelectionValid(intervalSelection) ||
     intervalSelection.caseIds.some((planId) => !trainingPlans.has(planId))
   )
-    return atlmUnavailable('INVALID_PROTOCOL');
+    return unavailable('INVALID_PROTOCOL');
   const artifact = atlmFreeze({
     formatVersion: 3,
     kind: 'HYBRID',
@@ -1063,13 +1188,16 @@ async function fitHybridAtlm(
   });
   return atlmHybridArtifactValid(artifact)
     ? { status: 'AVAILABLE', artifact, candidates: diagnostics, selection }
-    : atlmUnavailable('INVALID_ARTIFACT');
+    : unavailable('INVALID_ARTIFACT');
 }
 
 function predictHybridAtlm(artifact, features) {
-  if (!atlmHybridArtifactValid(artifact)) return atlmUnavailable('INVALID_ARTIFACT');
+  if (!atlmHybridArtifactValid(artifact))
+    return atlmUnavailable('INVALID_ARTIFACT', {
+      forecastsByEngine: unavailableEngineForecasts('INVALID_ARTIFACT'),
+    });
   const problem = atlmFeatureProblem(features);
-  if (problem) return problem;
+  if (problem) return { ...problem, forecastsByEngine: unavailableEngineForecasts(problem.reason) };
   const base = {};
   for (const [name, predict] of [
     ['ols', predictAtlmV4Regression],
@@ -1080,8 +1208,9 @@ function predictHybridAtlm(artifact, features) {
     base[name] =
       fit.status === 'AVAILABLE' ? predict(fit.artifact, features) : atlmUnavailable(fit.reason);
   }
+  const forecastsByEngine = independentEngineForecasts(base);
   const point = atlmStrategyPrediction(base, artifact.selectedEngine);
-  if (point.status !== 'AVAILABLE') return point;
+  if (point.status !== 'AVAILABLE') return { ...point, forecastsByEngine };
   const validationStatus = artifact.intervalSelection.validationStatus;
   let interval;
   if (artifact.intervalEngine === 'BAYES_QUANTILE')
@@ -1112,7 +1241,7 @@ function predictHybridAtlm(artifact, features) {
       artifact.intervalEngine ?? 'BAYESIAN_PREDICTIVE',
       base.bayesian?.interval?.unavailableReason || base.bayesian?.reason || 'BAYESIAN_UNAVAILABLE',
     );
-  return { ...point, pointEngine: point.hybrid.usedEngine, interval };
+  return { ...point, pointEngine: point.hybrid.usedEngine, interval, forecastsByEngine };
 }
 
 const V4_TASK_TEXT = { type: 'string', minLength: 1, maxLength: 400 };
@@ -1658,7 +1787,26 @@ function v4RawColumn(features, column, manifest) {
   return column.kind === 'count' ? Math.log1p(value) : value;
 }
 
-function fitAtlmV4Preprocessor(featureRows) {
+function v4CategoryLevels(field, manifest) {
+  return V4_CATEGORY_FIELDS[field] ?? [
+    'OTHER',
+    'UNKNOWN',
+    ...manifest.openCategories[field].map((value) => 'VALUE:' + value),
+  ];
+}
+
+function v4ColumnFingerprint(values) {
+  const bits = new DataView(new ArrayBuffer(8));
+  let fingerprint = 0x811c9dc5;
+  for (const value of values) {
+    bits.setFloat64(0, value || 0);
+    fingerprint = Math.imul(fingerprint ^ bits.getUint32(0), 0x01000193);
+    fingerprint = Math.imul(fingerprint ^ bits.getUint32(4), 0x01000193);
+  }
+  return fingerprint;
+}
+
+function fitAtlmV4Preprocessor(featureRows, { forOls = false } = {}) {
   if (!Array.isArray(featureRows) || !featureRows.length)
     return atlmUnavailable('INSUFFICIENT_DATA');
   if (featureRows.length > ATLM_MAX_ROWS || featureRows.some((row) => !isPlainRecord(row)))
@@ -1683,8 +1831,7 @@ function fitAtlmV4Preprocessor(featureRows) {
   const candidates = [];
   for (const field of fields) {
     if (Object.hasOwn(V4_CATEGORY_FIELDS, field) || V4_OPEN_CATEGORY_FIELDS.includes(field)) {
-      let levels = V4_CATEGORY_FIELDS[field];
-      if (!levels) {
+      if (V4_OPEN_CATEGORY_FIELDS.includes(field)) {
         const counts = new Map();
         for (const row of featureRows)
           if (row[field] !== null && row[field] !== undefined)
@@ -1693,11 +1840,12 @@ function fitAtlmV4Preprocessor(featureRows) {
           .filter(([, n]) => n >= V4_MIN_CATEGORY_SAMPLES)
           .map(([value]) => value)
           .sort(atlmCompareId);
-        levels = [
-          'OTHER',
-          'UNKNOWN',
-          ...manifest.openCategories[field].map((value) => 'VALUE:' + value),
-        ];
+      }
+      const levels = v4CategoryLevels(field, manifest);
+      if (forOls) {
+        const observed = new Set(featureRows.map((row) => v4Category(row[field], field, manifest)));
+        const reference = levels.find((level) => observed.has(level));
+        if (reference !== levels[0]) (manifest.olsReferenceLevels ??= {})[field] = reference;
       }
       for (const level of levels.slice(1)) candidates.push({ kind: 'category', field, level });
       continue;
@@ -1720,12 +1868,32 @@ function fitAtlmV4Preprocessor(featureRows) {
       p: candidates.length,
       limit: V4_MODEL_COLUMN_LIMIT,
     });
+  const seenColumns = forOls ? new Map() : null;
   for (const candidate of candidates) {
+    if (
+      candidate.kind === 'category' &&
+      manifest.olsReferenceLevels?.[candidate.field] === candidate.level
+    ) {
+      manifest.droppedColumns.push(candidate);
+      continue;
+    }
     const values = featureRows.map((row) => v4RawColumn(row, candidate, manifest));
     if (values.some((value) => !Number.isFinite(value))) return atlmUnavailable('INVALID_FEATURES');
     if (values.every((value) => value === values[0])) {
       manifest.droppedColumns.push(candidate);
       continue;
+    }
+    if (seenColumns) {
+      const fingerprint = v4ColumnFingerprint(values);
+      const matches = seenColumns.get(fingerprint) ?? [];
+      if (matches.some((column) => featureRows.every(
+        (row, index) => v4RawColumn(row, column, manifest) === values[index],
+      ))) {
+        manifest.droppedColumns.push(candidate);
+        continue;
+      }
+      matches.push(candidate);
+      seenColumns.set(fingerprint, matches);
     }
     // Store the origin separately: subtracting a rounded large mean from
     // nearby log values can otherwise destroy centering and conditioning.
@@ -1778,11 +1946,7 @@ function encodeAtlmV4Features(features, manifest) {
   const expectedColumns = [];
   for (const field of V4_FEATURE_FIELDS) {
     if (Object.hasOwn(V4_CATEGORY_FIELDS, field) || V4_OPEN_CATEGORY_FIELDS.includes(field)) {
-      const levels = V4_CATEGORY_FIELDS[field] || [
-        'OTHER',
-        'UNKNOWN',
-        ...manifest.openCategories[field].map((value) => 'VALUE:' + value),
-      ];
+      const levels = v4CategoryLevels(field, manifest);
       for (const level of levels.slice(1))
         expectedColumns.push(canonical({ kind: 'category', field, level }));
     } else {
@@ -1824,6 +1988,22 @@ function encodeAtlmV4Features(features, manifest) {
     !inOrder(actualColumns.slice(manifest.columns.length))
   )
     return atlmUnavailable('INVALID_ARTIFACT');
+  if (Object.hasOwn(manifest, 'olsReferenceLevels')) {
+    if (!isPlainRecord(manifest.olsReferenceLevels)) return atlmUnavailable('INVALID_ARTIFACT');
+    for (const [field, level] of Object.entries(manifest.olsReferenceLevels)) {
+      const categoryField =
+        Object.hasOwn(V4_CATEGORY_FIELDS, field) || V4_OPEN_CATEGORY_FIELDS.includes(field);
+      if (
+        !categoryField ||
+        !v4CategoryLevels(field, manifest).slice(1).includes(level) ||
+        !manifest.droppedColumns.some((column) =>
+          column.kind === 'category' && column.field === field && column.level === level,
+        )
+      ) {
+        return atlmUnavailable('INVALID_ARTIFACT');
+      }
+    }
+  }
   for (const column of manifest.columns) {
     if (
       !isPlainRecord(column) ||
@@ -1906,7 +2086,9 @@ async function fitAtlmV4Regression(rows, engine, { ridgeLambda = ATLM_DEFAULT_RI
   }
   const sorted = atlmSortedRows(rows),
     n = sorted.length;
-  const preprocessor = fitAtlmV4Preprocessor(sorted.map((row) => row.features));
+  const preprocessor = fitAtlmV4Preprocessor(sorted.map((row) => row.features), {
+    forOls: engine === 'OLS',
+  });
   if (preprocessor.status !== 'AVAILABLE') return preprocessor;
   const plannedP = preprocessor.manifest.columns.length + 1,
     work = n * plannedP * plannedP + plannedP * plannedP * plannedP;
@@ -3003,10 +3185,13 @@ export {
   ATLM_MS_PER_MINUTE,
   ATLM_OLS_METHOD,
   ATLM_POLICY_VERSION,
+  ATLM_POINT_ENGINES,
+  METHOD_FORECAST_NOT_RECORDED,
   V4_TASK_MAX_BYTES,
   atlmArtifactValid,
   atlmFitCandidates,
   atlmFitDiagnostic,
+  atlmEngineFitStatuses,
   atlmHybridTargets,
   atlmReconstructResidual,
   atlmReplayPolicyCase,
@@ -3044,5 +3229,11 @@ export {
   summarizeAtlmV4Metrics,
   summarizeHybridAtlmEvaluation,
   summarizeHybridCase,
+  recordedEngineForecasts,
+  recordedPointEngine,
+  summarizeEngineForecasts,
+  unavailableEngineForecasts,
+  withRecordedEngineForecasts,
+  validEngineForecasts,
   validateAssessmentValue,
 };

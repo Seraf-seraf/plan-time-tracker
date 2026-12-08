@@ -3,7 +3,8 @@ import {
   isSnapshotDigest, messageFor, parseColumn,
 } from '../shared/index.js';
 import {
-  ATLM_FEATURE_VERSION, ATLM_METHOD, atlmArtifactValid, isNonnegativeSafeInteger, validateAssessmentValue,
+  ATLM_FEATURE_VERSION, ATLM_METHOD, ATLM_POINT_ENGINES, atlmArtifactValid, atlmEngineFitStatuses,
+  isNonnegativeSafeInteger, recordedEngineForecasts, validEngineForecasts, validateAssessmentValue,
   selectAtlmIntervalEngine, selectHybridEngine,
 } from './model.js';
 import { processAtlmSampleRefresh, readAtlmSampleRefreshStatus } from './sample-refresh.js';
@@ -739,7 +740,8 @@ async function saveDataset(context, selector, { snapshot, parent }, text) {
   const rows = mergeAtlmTeacherAnnotations(frozenRows, document.rows, { teacherReviewed }).map((row, index) => {
     assertAnnotationEvidence(row, frozenRows[index], nowMs);
     const { exclusionEvidence, ...base } = row;
-    return { ...base, ...annotationLineage(row, parents.get(row.planId), args.parentDatasetRevisionId, nowMs, teacherReviewed),
+    const source = { ...row.source, forecastsByEngine: recordedEngineForecasts(row.source.issuedPrediction) };
+    return { ...base, source, ...annotationLineage(row, parents.get(row.planId), args.parentDatasetRevisionId, nowMs, teacherReviewed),
       ...(exclusionEvidence === undefined ? {} : { exclusionEvidence }) };
   });
   const record = {
@@ -769,13 +771,15 @@ async function saveDataset(context, selector, { snapshot, parent }, text) {
     annotation: { value: row.annotation, origin: row.annotationOrigin, recordedAt: row.annotationRecordedAt,
       ...(row.exclusionEvidence === undefined ? {} : { exclusionEvidence: row.exclusionEvidence }) },
     features: row.features,
+    forecastsByEngine: row.source.forecastsByEngine,
   }));
   const rowStatement = db.prepare([
     'INSERT INTO estimation_dataset_revision_rows(owner_id,dataset_revision_id,row_id,snapshot_id,snapshot_row_id,',
     ' ordinal,plan_id,group_id,origin,eligibility,reasons_json,annotation_json,features_json,source_json)',
     " SELECT s.owner_id,?,s.row_id,s.snapshot_id,s.row_id,s.ordinal,s.plan_id,json_extract(x.value,'$.groupId'),",
     " 'NATIVE',json_extract(x.value,'$.eligibility'),json_extract(x.value,'$.reasons'),json_extract(x.value,'$.annotation'),",
-    " json_extract(x.value,'$.features'),s.source_json FROM json_each(?) x JOIN estimation_training_snapshot_rows s",
+    " json_extract(x.value,'$.features'),json_set(s.source_json,'$.forecastsByEngine',json_extract(x.value,'$.forecastsByEngine'))",
+    ' FROM json_each(?) x JOIN estimation_training_snapshot_rows s',
     " ON s.owner_id=? AND s.snapshot_id=? AND s.row_id=json_extract(x.value,'$.rowId')",
     ' WHERE EXISTS(' + PENDING_COMMAND_SQL + ') AND ' + exists,
   ].join('\n')).bind(commandId, JSON.stringify(decisions), ownerId, args.snapshotId, ...pending, ownerId, commandId);
@@ -816,7 +820,7 @@ function validRollingInterval(interval, historySize) {
     && (historySize >= MIN_ROLLING_REGRESSION_ROWS || interval.status === 'UNAVAILABLE');
 }
 
-function validateRollingCase(row, target, basis, reference, perPlan) {
+function validateRollingCase(row, target, basis, reference, perPlan, includeEngineForecasts) {
   const { trainRowCount, trainDigest, medianPointMs } = reference;
   if (!isPlainRecord(row) || !['AVAILABLE', 'UNAVAILABLE'].includes(row.pointStatus)
     || !validRollingInterval(row.interval, trainRowCount)
@@ -828,8 +832,9 @@ function validateRollingCase(row, target, basis, reference, perPlan) {
 
   const args = {
     featureBasis: basis,
+    includeEngineForecasts,
     prediction: { status: row.pointStatus, pointMs: row.pointMs, pointEngine: row.pointEngine,
-      reason: row.pointUnavailableReason, interval: row.interval },
+      reason: row.pointUnavailableReason, interval: row.interval, forecastsByEngine: row.forecastsByEngine },
     trainRowCount, trainDigest, medianPointMs, fallbackReason: row.fallbackReason,
   };
   const reconstructed = perPlan ? atlmTeacherRollingCase(target, basis, args) : atlmTeacherCase(target, args);
@@ -841,7 +846,7 @@ function validateRollingCase(row, target, basis, reference, perPlan) {
   return reconstructed;
 }
 
-async function validateRollingModes(modes, protocol, fitRows, rowsById, perPlan) {
+async function validateRollingModes(modes, protocol, fitRows, rowsById, perPlan, includeEngineForecasts) {
   const rollingModes = perPlan
     ? [[modes.ROLLING_PLAN_ACTUAL, 'ACTUAL'], [modes.ROLLING_PLAN_PLANNED, 'PLANNED']]
     : [[modes.ROLLING_GROUPED_ACTUAL, 'ACTUAL']];
@@ -873,7 +878,7 @@ async function validateRollingModes(modes, protocol, fitRows, rowsById, perPlan)
     }
     const frozen = rowsById.get(target.sampleId);
     for (const { reported, basis, cases } of expected) {
-      cases.push(validateRollingCase(reported.cases[index], frozen, basis, reference, perPlan));
+      cases.push(validateRollingCase(reported.cases[index], frozen, basis, reference, perPlan, includeEngineForecasts));
     }
     if (perPlan) {
       const actual = expected[0].cases[index];
@@ -884,7 +889,15 @@ async function validateRollingModes(modes, protocol, fitRows, rowsById, perPlan)
     }
   }
   for (const { reported, cases } of expected) {
-    assertSame(reported, summarizeAtlmTeacherMode(cases, { includeGroups: !perPlan }), 'INVALID_ROLLING_REPORT');
+    assertSame(reported, summarizeAtlmTeacherMode(cases, { includeGroups: !perPlan, includeEngineForecasts }), 'INVALID_ROLLING_REPORT');
+  }
+  if (includeEngineForecasts) for (const { cases } of expected) {
+    if (cases.some(row => !validEngineForecasts(row.forecastsByEngine)
+      || (ATLM_POINT_ENGINES.includes(row.pointEngine) && row.forecastsByEngine[row.pointEngine].pointMs !== row.pointMs)
+      || (row.trainRowCount < MIN_ROLLING_REGRESSION_ROWS
+        && ATLM_POINT_ENGINES.some(engine => row.forecastsByEngine[engine].status === 'AVAILABLE')))) {
+      throw invalidArtifact('INVALID_ROLLING_ENGINE_FORECASTS');
+    }
   }
   return expected[0].cases;
 }
@@ -898,12 +911,13 @@ function activationPolicy(evaluation) {
   const paired = mode?.paired;
   const pairCount = Array.isArray(paired?.rowIds) ? new Set(paired.rowIds).size : 0;
   const reasons = [];
-  if (mode?.status !== 'AVAILABLE') reasons.push(perPlan ? 'PLANNED_ROLLING_UNAVAILABLE' : 'PLANNED_HOLDOUT_UNAVAILABLE');
+  const primaryAvailable = mode?.status === 'AVAILABLE' && mode.summary?.metrics?.pointCaseCount !== 0;
+  if (!primaryAvailable) reasons.push(perPlan ? 'PLANNED_ROLLING_UNAVAILABLE' : 'PLANNED_HOLDOUT_UNAVAILABLE');
   if (pairCount < MIN_PLANNED_PAIRS
     || (!perPlan && (paired?.groupCount ?? 0) < MIN_PLANNED_HOLDOUT_GROUPS)) reasons.push('INSUFFICIENT_PLANNED_PAIRS');
   const candidateMae = paired?.candidate?.maeMs;
   const medianMae = paired?.median?.maeMs;
-  if (mode?.status === 'AVAILABLE' && (!Number.isFinite(candidateMae) || !Number.isFinite(medianMae)))
+  if (primaryAvailable && (!Number.isFinite(candidateMae) || !Number.isFinite(medianMae)))
     reasons.push(perPlan ? 'PLANNED_ROLLING_COMPARISON_UNAVAILABLE' : 'PLANNED_HOLDOUT_COMPARISON_UNAVAILABLE');
   else if (Number.isFinite(candidateMae) && Number.isFinite(medianMae) && candidateMae > medianMae)
     reasons.push('CANDIDATE_MAE_ABOVE_MEDIAN');
@@ -990,7 +1004,9 @@ async function validateBundle(db, ownerId, datasetRecord, text) {
     || artifact.trainCutoff !== fitReference.trainCutoff) throw invalidArtifact('INVALID_FIT_ROSTER');
   assertSame(artifact.manifest, fitReference.manifest, 'INVALID_FIT_MANIFEST');
 
-  requireFields(evaluation, ['schemaVersion', 'protocolVersion', 'metric', 'unit', 'split', 'modes', 'rowDecisions'],
+  const includeEngineForecasts = isPlainRecord(evaluation) && Object.hasOwn(evaluation, 'engineFits');
+  requireFields(evaluation, ['schemaVersion', 'protocolVersion', 'metric', 'unit', 'split', 'modes', 'rowDecisions',
+    ...(includeEngineForecasts ? ['engineFits'] : [])],
     'INVALID_ARTIFACT', 'INVALID_EVALUATION_FIELDS');
   if (evaluation.schemaVersion !== SCHEMA_VERSION || evaluation.protocolVersion !== protocolVersion
     || evaluation.metric !== 'PLAN_ACTIVE' || evaluation.unit !== 'ms') throw invalidArtifact('INVALID_EVALUATION_PROTOCOL');
@@ -999,11 +1015,14 @@ async function validateBundle(db, ownerId, datasetRecord, text) {
   assertSame(evaluation.split, protocol.split, 'INVALID_EVALUATION_SPLIT');
   const rowsById = new Map(rows.map((row) => [row.rowId, row]));
   const selected = protocol.selectedRowIds.map((rowId) => rowsById.get(rowId));
+  if (includeEngineForecasts) {
+    assertSame(evaluation.engineFits, atlmEngineFitStatuses(artifact.candidates), 'INVALID_ENGINE_FITS');
+  }
   if (fitOnly) {
     validateFitOnlyArtifact(artifact);
     return { artifact, evaluation, provenance, protocol, selected };
   }
-  const rollingCases = await validateRollingModes(evaluation.modes, protocol, fitRows, rowsById, perPlan);
+  const rollingCases = await validateRollingModes(evaluation.modes, protocol, fitRows, rowsById, perPlan, includeEngineForecasts);
   const regressionCaseIds = new Set(rollingCases.filter((row) => row.trainRowCount >= MIN_ROLLING_REGRESSION_ROWS).map((row) => row.planId));
   if (artifact.selection.caseIds.some((planId) => !regressionCaseIds.has(planId))) {
     throw invalidArtifact('INVALID_POINT_CASE_IDS');
@@ -1014,14 +1033,14 @@ async function validateBundle(db, ownerId, datasetRecord, text) {
   if (grouped) {
     for (const basis of ['ACTUAL', 'PLANNED']) {
       const cases = protocol.holdoutRowIds.map((rowId) =>
-        atlmTeacherHoldoutCase(rowsById.get(rowId), basis, artifact, fitReference, protocol.split.holdoutReason));
+        atlmTeacherHoldoutCase(rowsById.get(rowId), basis, artifact, fitReference, protocol.split.holdoutReason, includeEngineForecasts));
       assertSame(evaluation.modes['INTERNAL_HOLDOUT_' + basis],
-        summarizeAtlmTeacherMode(cases, { reason: protocol.split.holdoutReason }), 'INVALID_HOLDOUT_REPORT');
+        summarizeAtlmTeacherMode(cases, { reason: protocol.split.holdoutReason, includeEngineForecasts }), 'INVALID_HOLDOUT_REPORT');
     }
   }
   assertSame(evaluation.modes.ISSUED_FORECASTS,
-    summarizeAtlmTeacherMode(selected.map((row) => atlmTeacherIssuedCase(row, { includeGroups: !perPlan })),
-      { includeMedian: false, includeGroups: !perPlan }), 'INVALID_ISSUED_REPORT');
+    summarizeAtlmTeacherMode(selected.map((row) => atlmTeacherIssuedCase(row, { includeGroups: !perPlan, includeEngineForecasts })),
+      { includeMedian: false, includeGroups: !perPlan, includeEngineForecasts }), 'INVALID_ISSUED_REPORT');
   return { artifact, evaluation, provenance, protocol, selected };
 }
 
@@ -1061,7 +1080,8 @@ async function registerModel(context, selector, dataset, text) {
   ].join('\n')).bind(ownerId, commandId, args.datasetRevisionId, sources, ...pending, ownerId, commandId);
   const value = {
     state: 'REGISTERED', modelRevisionId: commandId, datasetRevisionId: args.datasetRevisionId, artifactDigest,
-    evaluationSummary: compactEvaluation(evaluation), sourceStatus: 'REGISTERED', activationEligibility: activationPolicy(evaluation),
+    evaluationSummary: compactEvaluation(evaluation),
+    engineFits: atlmEngineFitStatuses(artifact.candidates), sourceStatus: 'REGISTERED', activationEligibility: activationPolicy(evaluation),
   };
   const versionQuery = '(SELECT model_version FROM estimation_model_revisions WHERE owner_id=? AND model_revision_id=?)';
   const success = db.prepare([

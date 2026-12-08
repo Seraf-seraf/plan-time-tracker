@@ -86,6 +86,47 @@ test("v4 preprocessing fits imputation and open categories on the training prefi
   assert.equal(encodeAtlmV4Features(base, reordered).reason, "INVALID_ARTIFACT");
 });
 
+test('OLS preserves an observed categorical reference through serialization', async () => {
+  const { fitAtlmOls, normalizeAgentTask, predictAtlmOls } = await import('../worker/atlm/model.js');
+  const base = normalizeAgentTask(taskV4()).features;
+  const makeRows = (levels, field = 'doneBoundary') => Array.from({ length: 10 }, (_, index) => ({
+    sampleId: `sample-${index}`, planId: `plan-${index}`, capturedAt: index * 2,
+    sourceAvailableAt: index * 2 + 1, features: { ...base, [field]: levels[index % 2] },
+    actualMs: index % 2 ? 480000 : 120000,
+  }));
+  const rows = makeRows(['LOCAL_VERIFIED', 'LOCAL_STAGED']);
+  const fit = await fitAtlmOls(rows);
+  assert.equal(fit.status, 'AVAILABLE', JSON.stringify(fit));
+  assert.equal(fit.artifact.p, 2);
+  assert.equal(fit.artifact.rank, 2);
+  assert.equal(fit.artifact.preprocessor.olsReferenceLevels.doneBoundary, 'LOCAL_VERIFIED');
+  assert.deepEqual(await fitAtlmOls([...rows].reverse()), fit);
+
+  const restored = JSON.parse(JSON.stringify(fit.artifact));
+  assert.equal(predictAtlmOls(restored, rows[0].features).pointMs, 120000);
+  assert.equal(predictAtlmOls(restored, rows[1].features).pointMs, 480000);
+  assert.equal(predictAtlmOls(restored, { ...base, doneBoundary: 'ANALYSIS' }).pointMs, 120000);
+  const invalid = structuredClone(restored);
+  for (const reference of ['INVALID_LEVEL', 'LOCAL_STAGED']) {
+    invalid.preprocessor.olsReferenceLevels.doneBoundary = reference;
+    assert.equal(predictAtlmOls(invalid, rows[0].features).reason, 'INVALID_ARTIFACT');
+  }
+
+  const withDefault = await fitAtlmOls(makeRows(['ANALYSIS', 'LOCAL_STAGED']));
+  assert.equal(withDefault.artifact.p, 2);
+  assert.equal(withDefault.artifact.preprocessor.olsReferenceLevels?.doneBoundary, undefined);
+  const onlyOne = await fitAtlmOls(makeRows(['LOCAL_STAGED', 'LOCAL_STAGED']));
+  assert.equal(onlyOne.artifact.p, 1);
+  assert.equal(onlyOne.artifact.preprocessor.olsReferenceLevels.doneBoundary, 'LOCAL_STAGED');
+
+  const openRows = makeRows([null, 'observed-model'], 'modelId');
+  const open = await fitAtlmOls(openRows);
+  assert.equal(open.artifact.p, 2);
+  assert.equal(open.artifact.preprocessor.olsReferenceLevels.modelId, 'UNKNOWN');
+  assert.equal(predictAtlmOls(open.artifact, { ...base, modelId: 'new-model' }).pointMs, 120000);
+  assert.equal(predictAtlmOls(open.artifact, openRows[1].features).pointMs, 480000);
+});
+
 test("v4 OLS and ridge use the full feature manifest and log1p target", async () => {
   const { fitAtlmV4Regression, predictAtlmV4Regression, predictAtlmOls, predictAtlmRidge, fitHybridAtlm, predictHybridAtlm, normalizeAgentTask } = await import("../worker/atlm/model.js");
   const base = normalizeAgentTask(taskV4()).features;

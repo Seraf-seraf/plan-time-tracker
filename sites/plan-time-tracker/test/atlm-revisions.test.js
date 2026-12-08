@@ -850,6 +850,8 @@ test('v2 registration keeps every verified plan and validates causal, comparable
   assert.equal(artifact.n, plans.length);
   assert.deepEqual(provenance.fitRowIds, provenance.selectedRowIds);
   assert(dataset.rows.every((row) => row.eligibility === 'ELIGIBLE' && row.groupId === null));
+  assert.deepEqual(Object.keys(dataset.rows[0].source.forecastsByEngine), ['OLS', 'RIDGE', 'BAYESIAN']);
+  assert.deepEqual(dataset.rows[0].source.forecastsByEngine, dataset.rows[0].source.issuedPrediction.forecastsByEngine);
   const actual = evaluation.modes.ROLLING_PLAN_ACTUAL;
   const planned = evaluation.modes.ROLLING_PLAN_PLANNED;
   const caseFor = (mode, index) => mode.cases.find((row) => row.planId === plans[index].planId);
@@ -861,6 +863,19 @@ test('v2 registration keeps every verified plan and validates causal, comparable
   assert.equal(caseFor(planned, 8).pointMs, null);
   assert.equal(caseFor(planned, 8).medianPointMs, null);
   assert.equal(Object.hasOwn(planned.summary, 'groupCount'), false);
+
+  const legacy = structuredClone(bundle);
+  delete legacy.evaluation.engineFits;
+  for (const [kind, mode] of Object.entries(legacy.evaluation.modes)) {
+    const cases = mode.cases.map(({ forecastsByEngine, ...row }) => row);
+    legacy.evaluation.modes[kind] = summarizeAtlmTeacherMode(cases, {
+      includeGroups: false, includeMedian: kind !== 'ISSUED_FORECASTS',
+    });
+  }
+  const legacyArgs = await upload(c, REGISTER, { datasetRevisionId }, legacy);
+  const legacyResult = accepted(await commit(c, REGISTER, legacyArgs));
+  assert.equal(legacyResult.state, 'REGISTERED');
+  assert.deepEqual(legacyResult.engineFits, evaluation.engineFits);
 
   const missing = structuredClone(bundle);
   missing.provenance.fitRowIds.pop();
@@ -892,6 +907,9 @@ test('v2 registration keeps every verified plan and validates causal, comparable
   const evidence = detail.evidence.find(({ kind }) => kind === 'ROLLING_PLAN_PLANNED');
   assert.equal(evidence.summary.excludedFromScoringCount, 1);
   assert.equal(Object.hasOwn(evidence.summary, 'groupCount'), false);
+  assert.deepEqual(evidence.summary.engines, planned.summary.engines);
+  assert.deepEqual(evidence.summary.commonCohort, planned.summary.commonCohort);
+  assert.deepEqual(detail.engineFits, evaluation.engineFits);
   assert.equal(evidence.paired.rowCount, planned.paired.rowIds.length);
   assert.equal(evidence.paired.median.maeMs, planned.paired.median.maeMs);
   const eligible = planned.paired.rowIds.length >= 5 && planned.paired.candidate.maeMs <= planned.paired.median.maeMs;

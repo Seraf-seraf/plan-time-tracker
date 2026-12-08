@@ -268,3 +268,72 @@ test('registry pages freeze membership and report fresh, changed, pending and fa
       { view: 'list', cursor: initial.nextCursor }, c.now()), { code: 'INVALID_CURSOR' });
   } finally { c.close(); }
 });
+
+test('issued history and revision report measure three engines on their own and common cohorts', async () => {
+  const c = context();
+  try {
+    c.db.sqlite.exec('DROP TRIGGER atlm_input_no_update');
+    const available = pointMs => ({ status: 'AVAILABLE', pointMs, unavailableReason: null });
+    const unavailable = unavailableReason => ({ status: 'UNAVAILABLE', pointMs: null, unavailableReason });
+    const engines = (OLS, RIDGE, BAYESIAN) => ({ OLS, RIDGE, BAYESIAN });
+    const first = await completed(c, {
+      ...issued(SECOND_REVISION, 1000), pointEngine: 'RIDGE',
+      forecastsByEngine: engines(available(0), available(1000), available(1500)),
+    }, 1000);
+    await completed(c, {
+      ...issued(SECOND_REVISION, 2500), pointEngine: 'OLS',
+      forecastsByEngine: engines(available(2500), available(1600), available(1800)),
+    }, 2000);
+    await completed(c, {
+      ...issued(SECOND_REVISION, 3300), pointEngine: 'RIDGE',
+      forecastsByEngine: engines(unavailable('RANK_DEFICIENT'), available(3300), available(2900)),
+    }, 3000);
+    const legacyKnown = await completed(c, {
+      ...issued(SECOND_REVISION, 4500), hybrid: { selectedEngine: 'OLS', usedEngine: 'RIDGE' },
+    }, 4000);
+    const legacyUnknown = await completed(c, issued(SECOND_REVISION, 5500), 5000);
+    const noModel = await completed(c, {
+      modelRevisionId: SECOND_REVISION, status: 'UNAVAILABLE', pointMs: null,
+      forecastsByEngine: engines(...Array(3).fill(unavailable('MODEL_INVALIDATED'))),
+    }, 6000);
+    await drain(c);
+    register(c, SECOND_REVISION);
+
+    const report = (await detail(c, SECOND_REVISION)).evidence[0];
+    const page = await evidencePage(c, SECOND_REVISION, 'issued', report.evidenceId);
+    const day = new Date(c.now()).toISOString().slice(0, 10);
+    const result = await call(c, '/api/tracker/model-revisions?' + new URLSearchParams({
+      view: 'issued-history', from: day, to: day, timeZone: 'UTC',
+    }));
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.value.summary, report.summary);
+
+    const { engines: summaries, commonCohort } = report.summary;
+    assert.deepEqual(summaries.OLS, {
+      forecastAvailability: { numerator: 2, denominator: 3 },
+      unavailableCount: 1, notRecordedCount: 2, notAttemptedCount: 1,
+      caseCount: 2, maeMs: 750, medaeMs: 750, wapePercent: 50,
+      meanSignedErrorMs: -250, signedBiasPercent: 100 * -500 / 3000,
+    });
+    assert.deepEqual(summaries.RIDGE, {
+      forecastAvailability: { numerator: 4, denominator: 4 },
+      unavailableCount: 0, notRecordedCount: 1, notAttemptedCount: 1,
+      caseCount: 4, maeMs: 300, medaeMs: 350, wapePercent: 12,
+      meanSignedErrorMs: 100, signedBiasPercent: 4,
+    });
+    assert.deepEqual(summaries.BAYESIAN.forecastAvailability, { numerator: 3, denominator: 3 });
+    assert.equal(summaries.BAYESIAN.medaeMs, 200);
+    assert.deepEqual(Object.values(commonCohort.engines).map(item => [item.caseCount, item.maeMs]),
+      [[2, 750], [2, 200], [2, 350]]);
+    assert.equal(commonCohort.caseCount, 2);
+
+    const byId = Object.fromEntries(page.cases.map(row => [row.planId, row]));
+    assert.deepEqual(byId[first].signedErrorsByEngine, { OLS: -1000, RIDGE: 0, BAYESIAN: 500 });
+    assert.deepEqual(byId[legacyKnown].forecastsByEngine.RIDGE, available(4500));
+    assert.equal(byId[legacyKnown].pointEngine, 'RIDGE');
+    assert.equal(byId[legacyUnknown].pointMs, 5500);
+    assert.ok(Object.values(byId[legacyUnknown].forecastsByEngine)
+      .every(row => row.unavailableReason === 'METHOD_FORECAST_NOT_RECORDED'));
+    assert.equal(byId[noModel].forecastsByEngine.BAYESIAN.unavailableReason, 'MODEL_INVALIDATED');
+  } finally { c.close(); }
+});
