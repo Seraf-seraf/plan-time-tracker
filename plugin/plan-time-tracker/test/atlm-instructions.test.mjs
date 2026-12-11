@@ -253,16 +253,18 @@ for (const [label, planText, agentTask, expectedOperations] of [
         planText,
         planCreatedAt: { precision: 'dateOnly', on: '2026-11-11', timeZone: 'UTC' },
       });
+      const { steps } = await invoke(c, 'GetPlanProgress', { planId: PLAN });
+      const stepId = steps[0].step_id;
       const { currentRequirementsDigest: expectedRequirementsDigest } =
-        await invoke(c, 'GetTaskAssessment', { planId: PLAN });
+        await invoke(c, 'GetTaskAssessment', { planId: PLAN, stepId });
       const preview = await invoke(c, 'EstimatePlanTime', {
-        planId: PLAN, expectedRequirementsDigest, agentTask,
+        planId: PLAN, stepId, expectedRequirementsDigest, agentTask,
       });
       assert.equal(preview.status, 'UNAVAILABLE');
 
       const request = structuredClone(saveRequest);
       const { assessmentId } = request.payload;
-      Object.assign(request.payload, { planId: PLAN, expectedRequirementsDigest });
+      Object.assign(request.payload, { planId: PLAN, stepId, expectedRequirementsDigest });
       request.payload.context.agentTask = agentTask;
       const receipt = await invoke(c, 'SaveTaskAssessment', request);
       assert.equal(receipt.result.assessmentId, assessmentId);
@@ -275,7 +277,7 @@ for (const [label, planText, agentTask, expectedOperations] of [
 
       const planned = await invoke(c, 'GetSavedEstimate', { planId: PLAN });
       assert.equal(planned.assessmentReadiness.status, 'READY');
-      assert.deepEqual(planned.assessmentReadiness.operations, expectedOperations);
+      assert.deepEqual(planned.assessmentReadiness.steps[0].operations, expectedOperations);
       await ok(c, 'StartPlan', { planId: PLAN }, 0);
       const frozen = await invoke(c, 'GetSavedEstimate', { planId: PLAN });
       assert.equal(frozen.source, 'FROZEN_INPUT');
@@ -302,7 +304,7 @@ test('STEP guides use the advertised observation unit, original evidence and par
   const c=context();
   try{
     const info=(await mcp(c,'GetTrackerInfo',{})).value.result.structuredContent;
-    assert.deepEqual(info.assessments.atlm.observationUnits,['PLAN','STEP']);
+    assert.deepEqual(info.assessments.atlm.observationUnits,['STEP']);
     assert.equal(info.assessments.atlm.stageForecast.pointEngine,'RIDGE');
     for(const text of [assess,track,train])assert.match(text,/STEP/);
     assert.match(dataset,/originalPlanDigest/);assert.match(dataset,/holdoutPlanIds/);

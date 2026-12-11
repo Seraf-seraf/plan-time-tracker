@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { assessForStart } from "./fixtures/tracker-db.mjs";
+import { assessForStart, planSchemaEnd } from "./fixtures/tracker-db.mjs";
 import { Script } from "node:vm";
 import {
   AppError,
@@ -19,7 +19,7 @@ import {
 } from "../worker/index.js";
 
 const migrationsDirectory = new URL("../drizzle/", import.meta.url);
-const schema = readdirSync(migrationsDirectory).filter((name) => name.endsWith(".sql")).sort()
+const schema = readdirSync(migrationsDirectory).filter((name) => name.endsWith(".sql")).sort().slice(0, planSchemaEnd)
   .map((name) => readFileSync(new URL(name, migrationsDirectory), "utf8")).join("\n");
 
 class SqliteStatement {

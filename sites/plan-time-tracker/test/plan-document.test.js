@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   assessForStart,
   atlmAssessment,
-  context,
+  legacyPlanContext as context, planSchemaEnd, upgradeToSteps,
   ok,
   call,
   command,
@@ -363,13 +363,14 @@ test("document migration preserves existing source, statuses, requirements and r
   const c = context(migrations.indexOf("0025_unlimited_plan_documents.sql"));
   try {
     // Seed documents through the current Worker while the document triggers are still at 0024.
-    for (const name of migrations.slice(migrations.indexOf("0025_unlimited_plan_documents.sql") + 1)) {
+    for (const name of migrations.slice(migrations.indexOf("0025_unlimited_plan_documents.sql") + 1, planSchemaEnd)) {
       c.db.sqlite.exec(migration(name));
     }
     await create(c);
     await assessForStart(c,PLAN);await ok(c,"StartPlan",{planId:PLAN},0);
     const step = (await progress(c)).steps[0];
     await ok(c,"SetStepStatus",{stepId:step.step_id,status:"DONE"},1);
+    upgradeToSteps(c);
     const tables = ["plan_documents","plan_steps","assessment_targets","command_receipts"];
     const before = tables.map(table => c.db.sqlite.prepare("SELECT * FROM "+table).all());
     c.db.sqlite.exec(migration("0025_unlimited_plan_documents.sql"));

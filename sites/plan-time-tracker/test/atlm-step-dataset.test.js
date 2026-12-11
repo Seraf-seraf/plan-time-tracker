@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { context, ok, running, PLAN, OWNER } from './fixtures/tracker-db.mjs';
+import { legacyPlanContext as context, upgradeToSteps, ok, running, PLAN, OWNER } from './fixtures/tracker-db.mjs';
 import { executeAtlmRevisionTool } from '../worker/atlm/revisions.js';
 
 test('a frozen snapshot retains a measured stage independently of the plan and an exact retry', async () => {
@@ -21,6 +21,7 @@ test('a frozen snapshot retains a measured stage independently of the plan and a
         c.now(),
         c.now,
       );
+    upgradeToSteps(c);
     const snap = await run({ mode: 'create', commandId });
     assert.equal(snap.stepSnapshotId, 'step:' + commandId);
     const rows = await run({ mode: 'read', view: 'rows', snapshotId: snap.stepSnapshotId, limit: 10 });

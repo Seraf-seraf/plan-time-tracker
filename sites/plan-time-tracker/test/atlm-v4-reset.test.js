@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { payloadHash } from '../worker/shared/index.js';
 import { claimAtlmJob } from '../worker/atlm/sample.js';
 import { processAtlmSampleRefresh } from '../worker/atlm/sample-refresh.js';
-import { assessForStart, context, migrations, migration, ok, call, mcp, command, taskV4, atlmAssessment, PLAN, OWNER } from './fixtures/tracker-db.mjs';
+import { assessForStart, legacyPlanContext as context, planSchemaEnd, upgradeToSteps, migrations, migration, ok, call, mcp, command, taskV4, atlmAssessment, PLAN, OWNER } from './fixtures/tracker-db.mjs';
 
 const resetUrl = new URL('../drizzle/0026_atlm_v4_reset.sql', import.meta.url);
 const snapshot = (db, table) => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map(row => ({ ...row }));
@@ -81,7 +81,7 @@ test('v4 reset removes old estimation data while retaining plans, time and recei
     assert.throws(() => db.prepare(`INSERT INTO assessment_revisions(owner_id,assessment_id,revision,plan_id,author_id,recorded_at,command_id,requirements_json,requirements_digest,assessment_json)
       SELECT ?,?,1,?,?,?, ?,requirements_json,'old-digest',? FROM assessment_targets WHERE owner_id=? AND plan_id=? AND step_id IS NULL`)
       .run(OWNER, assessmentId, PLAN, OWNER, c.now(), oldCommand, '{"context":{"agentTask":{"schemaVersion":"agent-task-v1"}}}', OWNER, PLAN), /ASSESSMENT_SCHEMA_RETIRED/);
-    for (const remaining of migrations.slice(index + 1)) {
+    for (const remaining of migrations.slice(index + 1, planSchemaEnd)) {
       db.exec('BEGIN'); db.exec(migration(remaining)); db.exec('COMMIT');
     }
     const replay = await call(c, '/api/commands', oldEnvelope);
@@ -132,6 +132,7 @@ test('v4 reset removes old estimation data while retaining plans, time and recei
     const noAssessmentForecast = (await mcp(c, 'GetSavedEstimate', { planId: noAssessment })).value.result.structuredContent;
     assert.equal(noAssessmentForecast.serverEstimation.unavailableReason, 'ASSESSMENT_REQUIRED');
     assert.equal(noAssessmentForecast.isStale, false);
+    upgradeToSteps(c);
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   } finally { c.close(); }
 });

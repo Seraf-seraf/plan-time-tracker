@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assessForStart, context, ok, call, command, migrations, migration, rows, OWNER, PLAN } from './fixtures/tracker-db.mjs';
+import { assessForStart, legacyPlanContext as context, ok, call, command, migrations, migration, rows, OWNER, PLAN } from './fixtures/tracker-db.mjs';
 
 const period = { from: '2027-01-01', to: '2027-12-31', timeZone: 'UTC' };
 const path = (planId = PLAN, filter = period) => '/api/analytics/plans/' + planId + '/steps?' + new URLSearchParams(filter);

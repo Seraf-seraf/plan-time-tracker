@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { fitAtlm, normalizeAgentTask } from '../worker/atlm/model.js';
 import { processAtlmSampleRefresh } from '../worker/atlm/sample-refresh.js';
 import { goldenBoundary, goldenCases } from './fixtures/atlm-v4-golden.mjs';
-import { taskV4, context, OWNER, plannedAtlm, completeAtlm, mcp, ok, call } from './fixtures/tracker-db.mjs';
+import { taskV4, legacyPlanContext as context, OWNER, plannedAtlm, completeAtlm, mcp, ok, call } from './fixtures/tracker-db.mjs';
 
 const modulePath = process.env.PLAYWRIGHT_MODULE || 'playwright';
 const { chromium } = await import(modulePath.startsWith('/') ? pathToFileURL(modulePath).href : modulePath);

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readAtlmSampleSource, persistAtlmSample, claimAtlmJob, readAtlmSamples } from '../worker/atlm/sample.js';
 import { processAtlmSampleRefresh } from '../worker/atlm/sample-refresh.js';
-import { context, command, ok, atlmTask, atlmAssessment, plannedAtlm, completeAtlm, result, PLAN, OWNER } from "./fixtures/tracker-db.mjs";
+import { legacyPlanContext as context, command, ok, atlmTask, atlmAssessment, plannedAtlm, completeAtlm, result, PLAN, OWNER } from "./fixtures/tracker-db.mjs";
 const input = c => c.db.sqlite.prepare("SELECT * FROM plan_estimation_inputs WHERE owner_id=? AND plan_id=?").get(OWNER, PLAN);
 const drain = c => processAtlmSampleRefresh(c.db, OWNER, c.now(), { clock: c.now });
 const job = c => c.db.sqlite.prepare("SELECT * FROM estimation_jobs WHERE owner_id=? AND job_key=?").get(OWNER, 'refresh:' + PLAN);

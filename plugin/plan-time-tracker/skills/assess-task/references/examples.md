@@ -183,7 +183,7 @@
 
 ## Запрос сохранения оценки
 
-Для первого запуска передайте `SaveTaskAssessment` оценку всего плана. Подставьте новый UUID команды и серии, `planId` выбранного плана и `currentRequirementsDigest` из чтения его требований до анализа. Передайте выбранный `agentTask` целиком в `payload.context.agentTask`. Ниже показан общий для примеров конверт.
+Для первого запуска передайте `SaveTaskAssessment` оценку каждого этапа отдельно. Подставьте новый UUID команды и серии, `planId`, `stepId` выбранного этапа и `currentRequirementsDigest` из чтения его требований до анализа. Передайте выбранный `agentTask` целиком в `payload.context.agentTask`. Ниже показан общий для примеров конверт.
 
 ```json
 {
@@ -192,6 +192,7 @@
   "expectedVersion": 0,
   "payload": {
     "assessmentId": "f513207e-8847-4266-bd47-01ae4d39cf0c",
+    "stepId": "e3d53000-f32f-4f66-96b5-c25a8453a896",
     "planId": "0d37118e-0c7f-497e-afc4-b2dc6184b23a",
     "expectedRequirementsDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
     "phase": "planning",

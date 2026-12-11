@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assessForStart, context, call, command, envelope, ok, mcp, running, result, check, PLAN, OWNER, migrations, migration, rows } from "./fixtures/tracker-db.mjs";
+import { assessForStart, legacyPlanContext as context, call, command, envelope, ok, mcp, running, result, check, PLAN, OWNER, migrations, migration, rows } from "./fixtures/tracker-db.mjs";
 
 const OTHER = "22222222-2222-4222-8222-222222222222";
 const historyArgs = targets => ({ targets, from: "2027-01-01", to: "2027-01-31", timeZone: "UTC" });
@@ -152,9 +152,9 @@ test("MCP discovery and HTTP expose the same strict neutral contract and version
       assert.equal((await mcp(c, "GetEstimationHistory", args)).value.result.isError, true);
     }
     const init = await call(c, "/mcp", { jsonrpc: "2.0", id: 1, method: "initialize" });
-    assert.equal(init.value.result.serverInfo.version, "0.14.0");
+    assert.equal(init.value.result.serverInfo.version, "0.14.1");
     const caps = (await mcp(c, "GetTrackerCapabilities")).value.result.structuredContent;
-    assert.equal(caps.version, "0.14.0"); assert.equal(caps.assessments.methodologyControlsExecution, true);
+    assert.equal(caps.version, "0.14.1"); assert.equal(caps.assessments.methodologyControlsExecution, true);
     const listing = await call(c, "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" });
     const tool = listing.value.result.tools.find(t => t.name === "SaveTaskAssessment");
     assert.ok(tool.inputSchema.required.includes("expectedVersion"));

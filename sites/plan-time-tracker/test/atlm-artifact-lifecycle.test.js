@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { fitAtlm, normalizeAgentTask } from '../worker/atlm/model.js';
-import { context, call, ok, mcp, plannedAtlm, completeAtlm, atlmAssessment, taskV4, OWNER, PLAN } from './fixtures/tracker-db.mjs';
+import { legacyPlanContext as context, call, ok, mcp, plannedAtlm, completeAtlm, atlmAssessment, taskV4, OWNER, PLAN } from './fixtures/tracker-db.mjs';
 
 const workerPath = process.env.SITE_WORKER_MODULE || new URL('../dist/server/index.js', import.meta.url).pathname;
 

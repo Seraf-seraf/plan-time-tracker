@@ -11,7 +11,7 @@ import { materializeAtlmRevisionFile } from '../worker/atlm/revision-files.js';
 import { readAtlmTeacherDataset, summarizeAtlmTeacherMode } from '../worker/atlm/teacher-dataset.js';
 import { createWorker } from '../worker/index.js';
 import { teacherAnnotation } from './fixtures/atlm-revisions.mjs';
-import { completeAtlm, context, mcp, ok, OWNER, plannedAtlm, taskV4 } from './fixtures/tracker-db.mjs';
+import { completeAtlm, legacyPlanContext as context, upgradeToSteps, mcp, ok, OWNER, plannedAtlm, taskV4 } from './fixtures/tracker-db.mjs';
 
 const SNAPSHOT = 'CreateTrainingSnapshot';
 const SAVE_DATASET = 'SaveDatasetRevision';
@@ -1165,6 +1165,7 @@ test('v4 status exclusions cannot create a false user skip that survives later c
 test('STEP revisions retain zero, the group split, original scope and immutable transfer bytes', async (t) => {
   const c = setup(t);
   const a = await completed(c, 0), b = await completed(c, 45000);
+  upgradeToSteps(c);
   const { stepSnapshotId: snapshotId } = await tool(c, SNAPSHOT, snapshotArgs());
   const snapshot = await download(c, SNAPSHOT, { mode: 'read', snapshotId });
   const doc = { schemaVersion: 2, contract: 'atlm-step-annotations-v1', snapshotId,
@@ -1204,6 +1205,7 @@ test('STEP model registration validates all sources, has independent activation 
     await ok(c,'SetStepStatus',{stepId,status:'DONE'},2);
   }
   await ok(c,'FinishPlan',{planId},1);
+  upgradeToSteps(c);
   const {stepSnapshotId:snapshotId}=await tool(c,SNAPSHOT,snapshotArgs());
   const snap=(await download(c,SNAPSHOT,{mode:'read',snapshotId})).value;
   const {saved}=await save(c,{schemaVersion:2,contract:'atlm-step-annotations-v1',snapshotId,rows:snap.rows.map(r=>

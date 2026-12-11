@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { fitAtlm, atlmArtifactValid, predictAtlm, normalizeAgentTask } from '../worker/atlm/model.js';
 import { atlmReadActiveModel, predictWithActiveModel, readAtlmServingState } from '../worker/atlm/serving.js';
 import { processAtlmSampleRefresh } from '../worker/atlm/sample-refresh.js';
-import { context, atlmTask, plannedAtlm, completeAtlm, command, mcp, ok, OWNER } from './fixtures/tracker-db.mjs';
+import { legacyPlanContext as context, atlmTask, plannedAtlm, completeAtlm, command, mcp, ok, OWNER } from './fixtures/tracker-db.mjs';
 
 const features = normalizeAgentTask(atlmTask()).features;
 const revisions = ['atlm-11-r1', 'atlm-11-r2'];

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { claimAtlmJob, readAtlmSamples } from '../worker/atlm/sample.js';
 import { processAtlmSampleRefresh, readAtlmSampleRefreshStatus } from '../worker/atlm/sample-refresh.js';
-import { command, completeAtlm, context, envelope, ok, plannedAtlm, OWNER, PLAN } from './fixtures/tracker-db.mjs';
+import { command, completeAtlm, legacyPlanContext as context, envelope, ok, plannedAtlm, OWNER, PLAN } from './fixtures/tracker-db.mjs';
 
 const retryDelaysMs = [60_000, 300_000, 900_000];
 const readSource = sql => sql.startsWith('SELECT p.*,') && sql.includes('i.forecast_json');

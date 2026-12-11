@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync} from 'node:fs';
 import {resolve} from 'node:path';
-import { assessForStart, context,ok,call,command,mcp,running,rows,PLAN,OWNER,migrations,atlmTask,plannedAtlm} from './fixtures/tracker-db.mjs';
+import { assessForStart, legacyPlanContext as context,ok,call,command,mcp,running,rows,PLAN,OWNER,migrations,atlmTask,plannedAtlm} from './fixtures/tracker-db.mjs';
 import { readAtlmSampleSource } from '../worker/atlm/sample.js';
 import { atlmReadActiveModel } from '../worker/atlm/serving.js';
 import { readAtlmSampleRefreshStatus } from '../worker/atlm/sample-refresh.js';

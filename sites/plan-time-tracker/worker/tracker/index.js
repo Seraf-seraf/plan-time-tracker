@@ -630,7 +630,10 @@ async function executeTrackerCommand(db, identity, envelope, channel, nowMs) {
   let predictionKeyColumn = 'snapshot_key';
   let predictionInputKey = null;
   if (envelope.commandType === 'RecordAssessment') {
-    if (input.stepId && input.predictionRequest && (await planSettings(db,identity.ownerId,input.planId)).observationUnit!=='STEP')
+    const settings = await planSettings(db, identity.ownerId, input.planId);
+    if (!input.stepId && await stepSchemaReady(db))
+      throw appError('VALIDATION_ERROR', 'Укажите stepId. Прогноз плана рассчитывается по этапам.');
+    if (input.stepId && input.predictionRequest && settings.observationUnit !== 'STEP')
       throw appError('VALIDATION_ERROR','Для прогноза по этапу выберите режим STEP.');
     const target = await assessmentTarget(db, identity.ownerId, input.planId, input.stepId);
     const requirementsJson = target?.requirements_json || '{}';
@@ -796,10 +799,12 @@ async function createPlanBatch(db, insertReceipt, receiptValues, payload, nowMs)
     AND json_extract(payload_json,'$.nonce')=? AND outcome_code='OK')`;
   const guardArgs = [ownerId, commandId, nonce];
   const statements = [insertion];
-  if(payload.observationUnit!==undefined || payload.schedule!==undefined){
+  const stagesAvailable = await stepSchemaReady(db);
+  if (stagesAvailable) {
+    const config = nextStepSettings(payload, documentSteps ?? [], null);
+    statements.push(writeStepSettings(db, ownerId, planId, config, guard, guardArgs));
+  } else if (payload.observationUnit !== undefined || payload.schedule !== undefined) {
     await requireStepSchema(db);
-    const config=nextStepSettings(payload,documentSteps??[],null);
-    statements.push(writeStepSettings(db,ownerId,planId,config,guard,guardArgs));
   }
   if (planText !== undefined) {
     statements.push(
@@ -822,7 +827,7 @@ async function createPlanBatch(db, insertReceipt, receiptValues, payload, nowMs)
   }
   const plan =
     planText === undefined ? { title, description, acceptanceCriteria } : { title, planText };
-  statements.push(...preparePlanAssessmentTargets(db, ownerId, planId, plan, guard, guardArgs,payload.observationUnit));
+  statements.push(...preparePlanAssessmentTargets(db, ownerId, planId, plan, guard, guardArgs, stagesAvailable ? 'STEP' : 'PLAN'));
   statements.push(
     db
       .prepare(
@@ -982,6 +987,8 @@ async function executeCommand(db, identity, envelope, channel, nowMs) {
   const startSettings=start ? await planSettings(db,identity.ownerId,planId) : null;
   const firstStart =
     start?.status === 'PLANNED' && start.first_started_at === null && start.deleted_at === null;
+  if (firstStart && startSettings.observationUnit === 'PLAN' && await stepSchemaReady(db))
+    throw appError('ASSESSMENT_REQUIRED', 'До первого старта переведите план на STEP через UpdatePlan и заполните признаки этапов.', 409);
   const actorType = channel === 'mcp' ? 'agent' : 'user';
   const receiptValues = [
     identity.ownerId,
@@ -1142,7 +1149,7 @@ const PLAN_LIST_ORDER = 'isCompleted ASC, registeredAt DESC, planId DESC';
 
 const PLAN_COMPLETION_GROUP = "CASE WHEN p.status='COMPLETED' THEN 1 ELSE 0 END";
 
-async function readPlanCards(db, pageSql, values, nowMs) {
+async function readPlanCards(db, ownerId, pageSql, values, nowMs) {
   const rows = await dbAll(
     db,
     `WITH page AS (${pageSql}),
@@ -1152,6 +1159,7 @@ async function readPlanCards(db, pageSql, values, nowMs) {
           SELECT SUM(MAX(0, COALESCE(w.end_ms, ?) - w.start_ms)) FROM work_intervals w
           WHERE w.owner_id=p.owner_id AND w.plan_id=p.plan_id),0) END AS active_ms,
         (SELECT COUNT(*) FROM tracker_incomplete_steps i WHERE i.owner_id=p.owner_id AND i.plan_id=p.plan_id) AS incomplete,
+        ${await observationUnitColumn(db)} AS observation_unit,
         t.requirements_json,a.assessment_json,a.requirements_digest,
         json_extract(a.assessment_json,'$.context.agentTask.schemaVersion') AS schema_version
       FROM page p LEFT JOIN assessment_targets t ON p.status='PLANNED' AND p.deleted_at IS NULL
@@ -1161,7 +1169,7 @@ async function readPlanCards(db, pageSql, values, nowMs) {
         WHERE r.owner_id=t.owner_id AND r.plan_id=t.plan_id AND r.step_id IS NULL)
     )
     SELECT plan_id,title,status,version,registered_at,deleted_at,first_started_at,finished_at,active_ms,incomplete,
-      schema_version,requirements_digest,
+      observation_unit,schema_version,requirements_digest,
       CASE WHEN schema_version=? OR schema_version IS NULL THEN assessment_json END AS assessment_json,
       CASE WHEN assessment_json IS NOT NULL AND (schema_version=? OR schema_version IS NULL)
         THEN requirements_json END AS requirements_json
@@ -1190,6 +1198,11 @@ async function readPlanCards(db, pageSql, values, nowMs) {
         },
       };
       if (row.status === 'PLANNED' && row.deleted_at === null) {
+        if (row.observation_unit === 'STEP') {
+          const readiness = await stepReadiness(db, ownerId, row.plan_id);
+          card.assessmentReadiness = { status: readiness.status };
+          return card;
+        }
         // Only the status controls the Start button. The detail route has the full assessment.
         const readiness =
           row.schema_version && row.schema_version !== ATLM_FEATURE_VERSION
@@ -1266,7 +1279,7 @@ async function listPlans(db, ownerId, nowMs, filter = {}, cardsOnly = false) {
   const pageSql = `SELECT p.* FROM plans p WHERE ${clauses.join(' AND ')}
     ORDER BY ${PLAN_COMPLETION_GROUP} ASC,p.registered_at DESC,p.plan_id DESC LIMIT ?`;
   if (cardsOnly) {
-    const rows = await readPlanCards(db, pageSql, [...values, limit + 1], nowMs);
+    const rows = await readPlanCards(db, ownerId, pageSql, [...values, limit + 1], nowMs);
     const plans = rows.slice(0, limit),
       last = plans.at(-1);
     return {
@@ -1492,7 +1505,9 @@ async function readTrackerCapabilities(db, ownerId) {
       historyMaxLimit: 100,
       methodologyControlsExecution: true,
       atlm: {
-        observationUnits:stagesAvailable?['PLAN','STEP']:['PLAN'],defaultObservationUnit:'PLAN',stepSchemaStatus:stagesAvailable?'READY':'MIGRATION_0034_REQUIRED',
+        observationUnits: stagesAvailable ? ['STEP'] : ['PLAN'],
+        defaultObservationUnit: stagesAvailable ? 'STEP' : 'PLAN',
+        stepSchemaStatus: stagesAvailable ? 'READY' : 'MIGRATION_0034_REQUIRED',
         stageForecast:stagesAvailable?{featureSchema:'agent-task-v4',metric:'STEP_ACTIVE',pointEngine:'RIDGE',
           schedules:['SEQUENTIAL','GROUPS','UNKNOWN'],datasetContract:'atlm-step-dataset-v1',recipeId:'atlm-step-ridge-v1',
           stepSnapshotIdField:'stepSnapshotId',modelRevisionPrefix:'step:',independentActivation:true}:null,

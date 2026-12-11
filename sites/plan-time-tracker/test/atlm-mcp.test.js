@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readAtlmSampleSource } from "../worker/index.js";
 import { fitAtlm, normalizeAgentTask } from "../worker/atlm/model.js";
 import { processAtlmSampleRefresh } from "../worker/atlm/sample-refresh.js";
-import { assessForStart, context, call, command, ok, mcp, rows, atlmTask, atlmAssessment, plannedAtlm, completeAtlm, envelope, migrations, migration, OWNER, PLAN } from "./fixtures/tracker-db.mjs";
+import { assessForStart, legacyPlanContext as context, call, command, ok, mcp, rows, atlmTask, atlmAssessment, plannedAtlm, completeAtlm, envelope, migrations, migration, OWNER, PLAN } from "./fixtures/tracker-db.mjs";
 const request = { method: "ATLM", methodVersion: 1 };
 const value = r => { assert.equal(r.value.result.isError, undefined, JSON.stringify(r.value)); return r.value.result.structuredContent; };
 async function argsFor(c, planId = PLAN, agentTask = atlmTask()) {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { payloadHash } from '../worker/shared/index.js';
-import {context, migrations, migration, envelope, call, command, ok, mcp, assessForStart, PLAN, OWNER} from './fixtures/tracker-db.mjs';
+import {context, planSchemaEnd, upgradeToSteps, migrations, migration, envelope, call, command, ok, mcp, assessForStart, PLAN, OWNER} from './fixtures/tracker-db.mjs';
 
 test('0027 retains owner data, v3 provenance and receipts, resets training and permits legacy resume', async () => {
   const name = '0027_agent_task_v4_gate.sql', c = context(migrations.indexOf(name));
@@ -63,7 +63,7 @@ test('0027 retains owner data, v3 provenance and receipts, resets training and p
     assert.deepEqual(snapshot(), v4);
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
 
-    for (const remaining of migrations.slice(migrations.indexOf(name) + 1)) {
+    for (const remaining of migrations.slice(migrations.indexOf(name) + 1, planSchemaEnd)) {
       db.exec('BEGIN'); db.exec(migration(remaining)); db.exec('COMMIT');
     }
     assert.equal((await call(c,'/api/commands',old)).value.replayed,true);
@@ -71,9 +71,11 @@ test('0027 retains owner data, v3 provenance and receipts, resets training and p
     assert.deepEqual(db.prepare('SELECT * FROM plan_estimation_inputs WHERE plan_id=?').get(historical), frozen);
     assert.equal((await mcp(c,'GetSavedEstimate',{planId:PLAN})).value.result.structuredContent.assessmentReadiness.status,'OUTDATED');
     assert.equal((await command(c,'StartPlan',{planId:PLAN},0)).value.error.code,'ASSESSMENT_SCHEMA_OUTDATED');
+    await assessForStart(c); await ok(c,'StartPlan',{planId:PLAN},0);
+    upgradeToSteps(c);
+    assert.deepEqual(db.prepare('SELECT * FROM plan_estimation_inputs WHERE plan_id=?').get(historical), frozen);
     c.advance(200);
     assert.equal((await command(c,'ResumePlan',{planId:paused},2,undefined,'owner-2')).status,200);
-    await assessForStart(c); await ok(c,'StartPlan',{planId:PLAN},0);
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   } finally { c.close(); }
 });

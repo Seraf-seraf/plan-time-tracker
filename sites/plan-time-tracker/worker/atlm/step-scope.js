@@ -40,13 +40,13 @@ export async function planSettings(db, ownerId, planId) {
 }
 
 export function nextStepSettings(payload, steps, previous) {
-  const observationUnit = payload.observationUnit ?? previous?.observationUnit ?? 'PLAN';
+  const observationUnit = payload.observationUnit ?? previous?.observationUnit ?? 'STEP';
   if (
-    !['PLAN', 'STEP'].includes(observationUnit) ||
+    (payload.observationUnit !== undefined && payload.observationUnit !== 'STEP') ||
     (observationUnit === 'STEP' && !steps.length) ||
     (payload.schedule !== undefined && observationUnit !== 'STEP')
   )
-    throw appError('VALIDATION_ERROR', 'Для режима STEP нужны этапы. Расписание доступно в STEP.');
+    throw appError('VALIDATION_ERROR', 'Оценивать можно только этапы. Укажите хотя бы один этап в документе.');
   let schedule;
   if (payload.schedule !== undefined) schedule = normalizeSchedule(payload.schedule, steps);
   else if (previous?.schedule && observationUnit === 'STEP') {

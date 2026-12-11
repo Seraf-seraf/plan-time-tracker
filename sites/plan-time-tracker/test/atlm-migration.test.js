@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assessForStart, context, command, ok, rows, migrations, PLAN, OWNER } from "./fixtures/tracker-db.mjs";
+import { assessForStart, legacyPlanContext as context, command, ok, rows, migrations, PLAN, OWNER } from "./fixtures/tracker-db.mjs";
 const OTHER = "22222222-2222-4222-8222-222222222222";
 
 test("fresh migration supports assessed lifecycle, owner FK isolation and atomic D1 batch rollback", async () => {

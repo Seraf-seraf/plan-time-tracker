@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { context, call, ok, mcp, OWNER, PLAN } from "./fixtures/tracker-db.mjs";
+import { legacyPlanContext as context, call, ok, mcp, OWNER, PLAN } from "./fixtures/tracker-db.mjs";
 
 const projectRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const artifactRoot = resolve(process.env.SITE_ARTIFACT_ROOT || resolve(projectRoot, "dist"));

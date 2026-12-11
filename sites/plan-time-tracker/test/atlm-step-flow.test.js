@@ -54,6 +54,8 @@ test('STEP accepts two independent v4 inputs and identifies only the edited or a
   assert.equal((await command(c, 'RecordAssessment', aInput, 0, id)).value.replayed, true);
   await ok(c, 'RecordAssessment', bInput, 0);
   assert.equal((await progress(c)).plan.assessmentReadiness.status, 'READY');
+  const cards = (await call(c, '/api/plans?view=cards')).value;
+  assert.equal(cards.plans[0].assessmentReadiness.status, 'READY');
   const current = (await mcp(c, 'GetTaskAssessment', { planId: PLAN, stepId: a })).value.result
     .structuredContent;
   assert.equal(current.requirements.plan.preamble, '# Выпуск\nОбщие требования\n\n');
@@ -74,10 +76,11 @@ test('STEP accepts two independent v4 inputs and identifies only the edited or a
   );
   assert.equal((await progress(c)).plan.assessmentReadiness.missingStepIds.length, 1);
 });
-test('a planned tracker can change mode and schedule with versioning', async (t) => {
+test('new plans require only step assessments and cannot switch to PLAN', async (t) => {
   const c = context();
   t.after(() => c.close());
   const ids = await create(c);
+  assert.equal((await progress(c)).plan.observationUnit, 'STEP');
   await ok(
     c,
     'UpdatePlanMetadata',
@@ -87,12 +90,16 @@ test('a planned tracker can change mode and schedule with versioning', async (t)
   const v = await progress(c);
   assert.equal(v.plan.observationUnit, 'STEP');
   assert.deepEqual(v.plan.assessmentReadiness.missingStepIds, ids);
-  assert.equal(
-    (await command(c, 'UpdatePlanMetadata', { planId: PLAN, observationUnit: 'PLAN' }, 0)).status,
-    409,
-  );
-  await ok(c, 'UpdatePlanMetadata', { planId: PLAN, observationUnit: 'PLAN' }, 1);
-  assert.equal((await progress(c)).plan.observationUnit, 'PLAN');
+  const rejected = await command(c, 'CreatePlan', {
+    planId: crypto.randomUUID(), title: 'План', planText: markdown, observationUnit: 'PLAN',
+    planCreatedAt: { precision: 'dateOnly', on: '2026-01-01', timeZone: 'UTC' },
+  });
+  assert.equal(rejected.value.error.code, 'VALIDATION_ERROR');
+  const switchBack = await command(c, 'UpdatePlanMetadata', { planId: PLAN, observationUnit: 'PLAN' }, 1);
+  assert.equal(switchBack.value.error.code, 'VALIDATION_ERROR');
+  const whole = await command(c, 'RecordAssessment', await atlmAssessment(c), 0);
+  assert.equal(whole.value.error.code, 'VALIDATION_ERROR');
+  assert.equal((await progress(c)).plan.observationUnit, 'STEP');
 });
 test('aggregation follows a common method across serial, concurrent and staggered steps', () => {
   const steps = [10, 8].map((pointMs, i) => ({
@@ -231,8 +238,24 @@ test('rolling upgrade serves PLAN on schema 0031 and enables STEP after the orde
   await assessForStart(c);
   await ok(c, 'StartPlan', { planId: PLAN }, 0);
   for (const name of migrations.slice(before)) c.db.sqlite.exec(migration(name));
-  assert.deepEqual((await info()).observationUnits, ['PLAN', 'STEP']);
+  assert.deepEqual((await info()).observationUnits, ['STEP']);
+  assert.equal((await info()).defaultObservationUnit, 'STEP');
   const saved = (await mcp(c, 'GetSavedEstimate', { planId: PLAN })).value.result.structuredContent;
   assert.equal(saved.source, 'FROZEN_INPUT');
+  assert.equal((await progress(c)).plan.status, 'RUNNING');
+});
+
+test('an unstarted legacy plan must move to STEP before its first start', async (t) => {
+  const before = migrations.indexOf('0032_atlm_step_dataset.sql');
+  const c = context(before);
+  t.after(() => c.close());
+  const ids = await create(c);
+  await assessForStart(c);
+  for (const name of migrations.slice(before)) c.db.sqlite.exec(migration(name));
+  const blocked = await command(c, 'StartPlan', { planId: PLAN }, 0);
+  assert.equal(blocked.value.error.code, 'ASSESSMENT_REQUIRED');
+  await ok(c, 'UpdatePlanMetadata', { planId: PLAN, observationUnit: 'STEP' }, 0);
+  for (const id of ids) await ok(c, 'RecordAssessment', await stageInput(c, id), 0);
+  await ok(c, 'StartPlan', { planId: PLAN }, 1);
   assert.equal((await progress(c)).plan.status, 'RUNNING');
 });

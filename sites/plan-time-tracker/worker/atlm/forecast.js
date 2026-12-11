@@ -1,6 +1,6 @@
 import {predictStep,stepServingState} from './step-model.js';
 import {savedStepEstimate} from './step-forecast.js';
-import {observationUnitColumn,planSettings} from './step-scope.js';
+import {observationUnitColumn,planSettings,stepSchemaReady} from './step-scope.js';
 import { assessmentReadiness } from './readiness.js';
 import {
   appError,
@@ -152,7 +152,7 @@ async function calculateAtlmEstimate(db, ownerId, args, nowMs) {
   if (target.requirementsDigest !== args.expectedRequirementsDigest)
     throw appError('ASSESSMENT_CONTEXT_CHANGED', messageFor('ASSESSMENT_CONTEXT_CHANGED'), 409);
   const normalized = normalizeAgentTask(args.agentTask);
-  if(args.stepId || target.observation_unit==='STEP'){
+  if (args.stepId || await stepSchemaReady(db)) {
     if(!args.stepId || target.observation_unit!=='STEP' || target.status!=='PLANNED' || target.first_started_at!==null)
       throw appError('ATLM_FORECAST_SCOPE_CHANGED','Для этапного прогноза нужен этап незапущенного плана STEP.',409);
     const active=await stepServingState(db,ownerId);
@@ -350,6 +350,12 @@ async function getPlanEstimate(db, ownerId, args, nowMs) {
   validateAssessmentValue(args, ATLM_TOOL_SCHEMAS.GetPlanEstimate);
   const settings=await planSettings(db,ownerId,args.planId);
   if(settings.observationUnit==='STEP')return savedStepEstimate(db,ownerId,args.planId,settings,nowMs);
+  if (await stepSchemaReady(db)) {
+    const plan = await dbFirst(db,
+      "SELECT status FROM plans WHERE owner_id=? AND plan_id=? AND deleted_at IS NULL", ownerId, args.planId);
+    if (plan?.status === 'PLANNED')
+      throw appError('ASSESSMENT_REQUIRED', 'Переведите план на STEP через UpdatePlan и заполните признаки этапов.', 409);
+  }
   const current = await currentPlanForecast(db, ownerId, args.planId, nowMs);
   if (current) return current.result;
   const row = await dbFirst(

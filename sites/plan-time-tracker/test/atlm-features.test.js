@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { context, command, ok, mcp, legacyAtlmTask, taskV4, atlmAssessment, PLAN } from "./fixtures/tracker-db.mjs";
+import { legacyPlanContext as context, command, ok, mcp, legacyAtlmTask, taskV4, atlmAssessment, PLAN } from "./fixtures/tracker-db.mjs";
 
 test("v4 normalizer rejects the retired task schema", async () => {
   const { normalizeAgentTask } = await import("../worker/index.js");

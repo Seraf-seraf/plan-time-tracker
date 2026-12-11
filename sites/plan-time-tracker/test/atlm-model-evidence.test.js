@@ -4,7 +4,7 @@ import {
   readAtlmIssuedHistory, readAtlmModelEvidenceCases, readAtlmModelRevisions,
 } from '../worker/atlm/model-evidence.js';
 import { processAtlmSampleRefresh } from '../worker/atlm/sample-refresh.js';
-import { call, completeAtlm, context, ok, OWNER, plannedAtlm, rows } from './fixtures/tracker-db.mjs';
+import { call, completeAtlm, legacyPlanContext as context, ok, OWNER, plannedAtlm, rows } from './fixtures/tracker-db.mjs';
 
 const SECOND_OWNER = 'other-evidence-owner';
 const FIRST_REVISION = 'atlm-11-r1';

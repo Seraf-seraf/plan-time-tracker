@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assessForStart, context, call, mcp, ok, PLAN } from "./fixtures/tracker-db.mjs";
+import { assessForStart, legacyPlanContext as context, call, mcp, ok, PLAN } from "./fixtures/tracker-db.mjs";
 
 const B = "22222222-2222-4222-8222-222222222222";
 const C = "33333333-3333-4333-8333-333333333333";

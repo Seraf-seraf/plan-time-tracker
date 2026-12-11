@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fitAtlmRidge, predictAtlmRidge, fitAtlmV4Preprocessor, encodeAtlmV4Features, normalizeAgentTask } from '../worker/atlm/model.js';
-import { OWNER, call, context, envelope, mcp, ok, plannedAtlm, rows, taskV4 } from './fixtures/tracker-db.mjs';
+import { OWNER, call, legacyPlanContext as context, envelope, mcp, ok, plannedAtlm, rows, taskV4 } from './fixtures/tracker-db.mjs';
 
 const base = normalizeAgentTask(taskV4()).features;
 const make = (i, changes = {}) => ({ sampleId: `s${i}`, planId: `p${i}`, capturedAt: i * 10, sourceAvailableAt: i * 10 + 1,

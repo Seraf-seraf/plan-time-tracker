@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { assessForStart, context, OWNER, ok, call, command } from "./fixtures/tracker-db.mjs";
+import { assessForStart, legacyPlanContext as context, OWNER, ok, call, command } from "./fixtures/tracker-db.mjs";
 import { planText } from "./fixtures/plan-document.mjs";
 const modulePath = process.env.PLAYWRIGHT_MODULE || "playwright";
 const { chromium } = await import(

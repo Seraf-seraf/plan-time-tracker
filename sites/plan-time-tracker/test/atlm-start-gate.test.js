@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fitAtlm, normalizeAgentTask } from '../worker/atlm/model.js';
-import {context, command, call, mcp, ok, assessForStart, plannedAtlm, completeAtlm, atlmAssessment, taskV4, OWNER, PLAN} from './fixtures/tracker-db.mjs';
+import {legacyPlanContext as context, command, call, mcp, ok, assessForStart, plannedAtlm, completeAtlm, atlmAssessment, taskV4, OWNER, PLAN} from './fixtures/tracker-db.mjs';
 
 test('first-start errors are receipted, recovery needs a fresh command, frozen input survives replay', async () => {
   const c=context();

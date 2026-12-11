@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fitAtlm, normalizeAgentTask } from '../worker/atlm/model.js';
 import { teacherAnnotation } from './fixtures/atlm-revisions.mjs';
-import { atlmAssessment, call, context, mcp, OWNER, taskV4 } from './fixtures/tracker-db.mjs';
+import { atlmAssessment, call, legacyPlanContext as context, mcp, OWNER, taskV4 } from './fixtures/tracker-db.mjs';
 
 const site = fileURLToPath(new URL('..', import.meta.url));
 const workerPath = process.env.SITE_WORKER_MODULE || join(site, 'dist/server/index.js');

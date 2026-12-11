@@ -5,22 +5,22 @@ description: Сохранить исходные признаки и получ�
 
 # Оценить задачу до начала работы
 
-Сохраните плановую оценку ATLM до первого запуска. `PLAN_ACTIVE` показывает полное время работы по таймеру. Для календарного срока нужен отдельный расчёт. Сложность и способ решения указывайте в своих полях.
+Единица оценки — этап (STEP). До первого запуска заполните признаки каждого этапа отдельно. Итоговое активное время плана трекер рассчитывает по прогнозам этапов и расписанию.
 
-Если `GetTrackerInfo.assessments.atlm.observationUnits` включает STEP, проверьте `plan.observationUnit`. Для PLAN выполните процедуру один раз для planId. Для STEP повторите её по каждому stepId с его собственными требованиями и сохраните одну исходную v4 на этап. Готовность всех этапов проверяется в GetSavedEstimate.
+Получите список этапов через `GetPlanProgress`. Для каждого `stepId` выполните процедуру ниже. Используйте отдельную серию оценок на каждый этап. Общую готовность проверьте в `GetSavedEstimate`.
 
 ## Подготовить и сохранить оценку
 
-1. Найдите или создайте план `PLANNED`. Прочитайте `GetTrackerInfo.assessments.atlm`. До анализа вызовите `GetTaskAssessment` с `planId` и указанным для STEP `stepId` и сохраните `currentRequirementsDigest`. Изучите требования, код и проверки. [Работа с планом](../track-plan/SKILL.md)
+1. Найдите или создайте план `PLANNED`. Прочитайте `GetTrackerInfo.assessments.atlm`. До анализа вызовите `GetTaskAssessment` с `planId` и `stepId` и сохраните `currentRequirementsDigest`. Изучите требования, код и проверки. [Работа с планом](../track-plan/SKILL.md)
 2. Заполните все поля `context.agentTask` версии `agent-task-v4` по сведениям до запуска. Сверьте схему `GetTrackerInfo.assessments.atlm.agentTaskSchema` или вход `EstimatePlanTime`. Укажите известные модель и уровень рассуждения. В `execution.plannedParallelAgents` запишите плановое число одновременно работающих агентов на пике, включая основного. Укажите источники в `evidence`. Для допустимых неизвестных заполните `unknownReasons`. [Признаки и обоснования](references/features.md)
 3. Сверьте ветки плана и критерии приёмки с операциями на каждой системной границе. Для каждого отдельно проверяемого поведения укажите эффект, источник и сценарий, который проверяет его результат. Отдельное чтение после сохранения даёт `READ` в дополнение к `WRITE`.
-4. Вызовите `SaveTaskAssessment` для всего плана. Передайте сохранённый digest как `expectedRequirementsDigest` и `predictionRequest:{method:"ATLM",methodVersion:1}`. Для новой серии используйте новый `assessmentId` и `expectedVersion:0`. Для ревизии используйте тот же `assessmentId`, текущий номер ревизии в `expectedVersion` и `payload.reason`. Счётчики вычисляет сервер. [Запрос сохранения](references/examples.md#запрос-сохранения-оценки)
+4. Вызовите `SaveTaskAssessment` для этапа. Передайте `planId`, `stepId`, сохранённый digest как `expectedRequirementsDigest` и `predictionRequest:{method:"ATLM",methodVersion:1}`. Для новой серии используйте новый `assessmentId` и `expectedVersion:0`. Для ревизии используйте тот же `assessmentId`, текущий номер ревизии в `expectedVersion` и `payload.reason`. Счётчики вычисляет сервер. [Запрос сохранения](references/examples.md#запрос-сохранения-оценки)
 
 В оценке храните обоснования и ссылки на источники. Исключите из признаков секреты, исходный код, полные журналы, фактически потраченные время и токены.
 
 ## Проверить готовность и начать работу
 
-1. Проверьте сохранённую ревизию через `GetTaskAssessment` с `planId` и `assessmentId`. Перед первым запуском вызовите `GetSavedEstimate`. Даже при `READY` сопоставьте `assessmentReadiness.operations` с ожидаемыми READ и WRITE и проверьте покрытие веток. При расхождении исправьте исходные операции и сохраните ревизию. При изменении требований перечитайте контекст. Для других статусов разберите `assessmentReadiness.code`, `missingPaths` и `invalidPaths`. [Чтение оценки и прогноза](references/forecast.md)
+1. Проверьте сохранённую ревизию через `GetTaskAssessment` с `planId` и `assessmentId`. Перед первым запуском вызовите `GetSavedEstimate`. Даже при `READY` сопоставьте `assessmentReadiness.steps[].operations` с ожидаемыми READ и WRITE и проверьте покрытие веток. При расхождении исправьте исходные операции и сохраните ревизию. При изменении требований перечитайте контекст. Для других статусов разберите `assessmentReadiness.code`, `missingPaths` и `invalidPaths`. [Чтение оценки и прогноза](references/forecast.md)
 2. Выполните `StartPlan` при `READY`, когда пользователь поручил начать работу. Первый запуск фиксирует текущий прогноз на весь план, включая результат `UNAVAILABLE`. Учитывайте фактическое время отдельно и обновляйте статусы этапов по правилам [track-plan](../track-plan/SKILL.md).
 
 При потере ответа вызовите `GetCommandResult` или повторите точный запрос с тем же `commandId`. Для исправленного запроса используйте новый `commandId`.

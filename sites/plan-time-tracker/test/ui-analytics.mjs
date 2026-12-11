@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { assessForStart, context, running, ok, OWNER } from './fixtures/tracker-db.mjs';
+import { assessForStart, legacyPlanContext as context, running, ok, OWNER } from './fixtures/tracker-db.mjs';
 const modulePath = process.env.PLAYWRIGHT_MODULE || 'playwright';
 const { chromium } = await import(modulePath.startsWith('/') ? pathToFileURL(modulePath).href : modulePath);
 const c = context();c.advance(Date.now() - c.now() - 86400000 * 2);

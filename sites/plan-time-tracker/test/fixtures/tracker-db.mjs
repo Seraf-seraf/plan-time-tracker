@@ -15,6 +15,14 @@ class Statement {
   async first() { return this.db.sqlite.prepare(this.sql).get(...this.args) || null; }
   async all() { return { results: this.db.sqlite.prepare(this.sql).all(...this.args) }; }
 }
+// Build historical PLAN fixtures using the last schema that accepted whole-plan annotations.
+export const planSchemaEnd = migrations.indexOf('0032_atlm_step_dataset.sql');
+export function legacyPlanContext(until = planSchemaEnd, options) {
+  return context(until, options);
+}
+export function upgradeToSteps(c) {
+  for (const name of migrations.slice(planSchemaEnd)) c.db.sqlite.exec(migration(name));
+}
 export function context(until = migrations.length, { databasePath = ":memory:" } = {}) {
   const sqlite = new DatabaseSync(databasePath);
   sqlite.exec("PRAGMA foreign_keys=ON");

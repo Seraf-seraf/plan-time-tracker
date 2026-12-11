@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
-import {context,running,ok,OWNER,PLAN} from './fixtures/tracker-db.mjs';
+import {legacyPlanContext as context,running,ok,OWNER,PLAN} from './fixtures/tracker-db.mjs';
 const modulePath=process.env.PLAYWRIGHT_MODULE||'playwright';
 const {chromium}=await import(modulePath.startsWith('/')?pathToFileURL(modulePath).href:modulePath);
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||'/usr/bin/chromium',headless:true,args:['--no-sandbox']});

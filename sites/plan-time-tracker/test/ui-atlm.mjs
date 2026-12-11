@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fitAtlm, normalizeAgentTask } from '../worker/atlm/model.js';
 import { processAtlmSampleRefresh } from '../worker/atlm/sample-refresh.js';
-import { atlmAssessment, context, OWNER, PLAN, call, ok, mcp, plannedAtlm, completeAtlm, taskV4 } from './fixtures/tracker-db.mjs';
+import { atlmAssessment, legacyPlanContext as context, upgradeToSteps, OWNER, PLAN, call, ok, mcp, plannedAtlm, completeAtlm, taskV4 } from './fixtures/tracker-db.mjs';
 
 const modulePath = process.env.PLAYWRIGHT_MODULE || 'playwright';
 const { chromium } = await import(modulePath.startsWith('/') ? pathToFileURL(modulePath).href : modulePath);
@@ -326,6 +326,7 @@ try {
   assert.equal(await forecast().getAttribute('data-plan-id'), otherPlan);assert.match(await forecast().innerText(), /Около 7 мин/);assert.doesNotMatch(await forecast().innerText(), /Около 2 мин/);
 
   const { changedPlan, addFullFitRevision } = await seedRegistry();
+  upgradeToSteps(c);
   const modelRequests = () => requests.filter(item => item.path.startsWith('/api/tracker/model-revisions'));
   const caseRequests = () => modelRequests().filter(item => item.path.endsWith('/evidence/cases'));
   await navSettings.click();
@@ -581,7 +582,7 @@ try {
   await settings.getByText('Этапные модели ещё не зарегистрированы.',{exact:true}).waitFor();
   controlled=false;
   const stagePlan=crypto.randomUUID();
-  await ok(c,'CreatePlan',{planId:stagePlan,title:'Проверка этапного прогноза',observationUnit:'STEP',
+  await ok(c,'CreatePlan',{planId:stagePlan,title:'Проверка этапного прогноза',
     planText:'## Этап 1. Проверка\nПроверить условия.',schedule:{mode:'SEQUENTIAL'},
     planCreatedAt:{precision:'dateOnly',on:'2026-10-01',timeZone:'UTC'}});
   const stepId=c.db.sqlite.prepare('SELECT step_id FROM plan_steps WHERE plan_id=?').get(stagePlan).step_id;
