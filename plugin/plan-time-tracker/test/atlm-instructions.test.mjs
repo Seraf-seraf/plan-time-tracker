@@ -297,3 +297,16 @@ test('the tracker example links each operation to the acceptance check for its r
     assert.equal(operation.accessState, 'AVAILABLE');
   }
 });
+
+test('STEP guides use the advertised observation unit, original evidence and parent-grouped controls',async()=>{
+  const c=context();
+  try{
+    const info=(await mcp(c,'GetTrackerInfo',{})).value.result.structuredContent;
+    assert.deepEqual(info.assessments.atlm.observationUnits,['PLAN','STEP']);
+    assert.equal(info.assessments.atlm.stageForecast.pointEngine,'RIDGE');
+    for(const text of [assess,track,train])assert.match(text,/STEP/);
+    assert.match(dataset,/originalPlanDigest/);assert.match(dataset,/holdoutPlanIds/);
+    assert.match(training,/atlm-step-ridge-v1/);assert.match(registryGuide,/expectedActivationVersion/);
+    assert.match(features,/неопределённость решения и требований/);assert.match(assessmentExamples,/solutionUncertainty/);
+  }finally{c.close();}
+});

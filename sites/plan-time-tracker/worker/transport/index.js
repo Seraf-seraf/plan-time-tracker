@@ -55,7 +55,7 @@ function validatePublicCommand(envelope) {
       'description',
       'acceptanceCriteria',
       'planCreatedAt',
-      'planText',
+      'observationUnit','schedule','planText',
       'sourceReference',
     ],
     UpdatePlanMetadata: [
@@ -66,7 +66,7 @@ function validatePublicCommand(envelope) {
       'planCreatedAt',
       'reason',
       'confirmDateAnomaly',
-      'planText',
+      'observationUnit','schedule','planText',
       'stepEdits',
     ],
     StartPlan: ['planId'],
@@ -188,12 +188,14 @@ async function apiRoute(request, env, url, channel, now, clock = () => now, ctx)
     }
     if (view === 'detail') {
       const args = atlmQuery(url, ['view', 'modelRevisionId'], ['modelRevisionId']);
+      if(args.modelRevisionId.startsWith('step:'))return json(await executeAtlmRevisionTool(env.DB,identity,'ListModelRevisions',{schemaVersion:1,...args},now,clock));
       if (!/^[!-~]{1,128}$/.test(args.modelRevisionId))
         throw appError('VALIDATION_ERROR', 'Недопустимый идентификатор ревизии.');
       return json(await readAtlmModelRevisions(env.DB, identity.ownerId, args, now));
     }
     if (view === 'list' || view === 'activations') {
-      const args = atlmQuery(url, ['view', 'cursor', 'limit']);
+      const args = atlmQuery(url, ['view', 'cursor', 'limit','observationUnit']);
+      if(args.observationUnit!==undefined)return json(await executeAtlmRevisionTool(env.DB,identity,'ListModelRevisions',{schemaVersion:1,...args},now,clock));
       return json(await readAtlmModelRevisions(env.DB, identity.ownerId, args, now));
     }
     throw appError('VALIDATION_ERROR', 'Неизвестное представление реестра моделей.');
@@ -386,7 +388,7 @@ const MCP_DESCRIPTIONS = Object.freeze({
   GetPlanEstimate: 'Прочитать прогнозы OLS, Ridge и Bayesian из forecastsByEngine и assessmentReadiness. Для PLANNED возвращает текущий расчёт, после первого запуска возвращает исходный снимок. При выводе пометьте основной метод по serverEstimation.pointEngine. Историческую медиану и интервал основного прогноза показывайте отдельно. Перед запуском сверьте readCount, writeCount и writeRatio в assessmentReadiness.operations с операциями плана. READY подтверждает пригодность входа для запуска.',
   RecordAssessment: 'Сохранить оценку с currentRequirementsDigest из GetTaskAssessment, переданным как expectedRequirementsDigest. Для ATLM передайте context.agentTask по схеме из GetTrackerInfo и predictionRequest, чтобы сохранить три рассчитанных метода и идентификатор ревизии модели. Сверьте ветки плана с операциями и укажите для каждой источник и сценарий проверки результата. Для новой серии используйте expectedVersion=0, для ревизии передайте тот же assessmentId, текущий номер ревизии и reason.',
   GetAssessment: 'Прочитать текущие требования и currentRequirementsDigest по planId и необязательному stepId. Для чтения сохранённой ревизии передайте planId и assessmentId, при необходимости укажите revision. assessment.forecastsByEngine содержит три результата этой ревизии. Для рассчитанного прогноза время и модель указаны в assessment.serverEstimation.',
-  GetEstimationHistory: 'Прочитать оценки и фактическое время в миллисекундах по выбранным планам и этапам, включая сохранённые ATLM-прогнозы каждой ревизии оценки. Время в этом ответе относится к родительским планам. Для следующей страницы передайте те же asOf и throughSequence, а nextAfterSequence передайте как afterSequence.',
+  GetEstimationHistory: 'Прочитать оценки и фактическое время в миллисекундах по выбранным планам и этапам, включая сохранённые ATLM-прогнозы каждой ревизии оценки. Для цели с stepId поля stepActiveMs, firstMeasuredAt и measurementQuality относятся к этапу. planActiveMs, calendarMs и pausedMs относятся к родительскому плану. Для следующей страницы передайте те же asOf и throughSequence, а nextAfterSequence передайте как afterSequence.',
   GetTimeReport: 'Прочитать фактическое время за период в миллисекундах. totalActiveMs и activeByDay объединяют пересекающиеся интервалы, sumPlanActiveMs суммирует время по планам.',
   CreateTrainingSnapshot: 'Для нового обучения по умолчанию начните со свежего снимка через mode:"create" с новым commandId. При продолжении запуска или по явному указанию пользователя используйте сохранённый снимок или датасет. Снимок содержит исходные данные для проверки учителем. Режим mode:"repair" ставит указанные наблюдения в очередь по отдельному поручению на восстановление. В mode:"read" view:"list" показывает снимки, остальные виды требуют snapshotId. rows возвращает компактный перечень, download и filePart дают полный файл с доказательствами.',
   SaveDatasetRevision: 'Для v4 загрузите atlm-teacher-annotations-v2. На каждый план сохраните одно решение с groupId:null. Для завершённого неудалённого плана проверьте все признаки ACTUAL по коду и материалам работы. Получите GetTrackerInfo.assessments.atlm.registry.teacherDataset. Заполните признаки по схеме из featureSchemaPath. Для поля без подтверждённого значения используйте подстановку из featurePolicies или допустимое неизвестное значение по правилам схемы. Укажите основание. Добавьте или исправьте фактическое активное время через annotation.actualTime={actualMs,evidence}. Подтверждённый ноль допустим. Если время снимка верно, используйте его. При подтверждённых признаках и времени укажите ELIGIBLE, даже если в исходном наблюдении была ошибка. Для завершённого неудалённого плана сначала восстановите недостающие признаки и время по материалам работы. При нехватке данных уточните их у пользователя. Такой план можно сохранить EXCLUDED только по его явному решению. Добавьте USER_REQUESTED_SKIP по planId и ссылку на решение в exclusionEvidence.userDecision. Действующее явное решение можно указать повторно. Любой USER_REQUESTED_SKIP требует такого основания. Для статусного исключения укажите подходящую причину PLAN_DELETED или PLAN_NOT_COMPLETED. На prepare, putPart и commit сохраняйте одни и те же snapshotId, parentDatasetRevisionId, commandId и file. После SAVED выгрузите ревизию, сверьте состав строк и datasetDigest.',
@@ -611,6 +613,11 @@ function mcpTools() {
         payloadProperties.completionNote = { type: 'string', maxLength: 2000 };
         payloadProperties.allowIncomplete = { type: 'boolean' };
         payloadProperties.reason = { type: 'string', minLength: 1, maxLength: 1000 };
+      }
+      if(['CreatePlan','UpdatePlanMetadata'].includes(name)){
+        payloadProperties.observationUnit={enum:['PLAN','STEP']};
+        payloadProperties.schedule={type:'object',properties:{mode:{enum:['UNKNOWN','SEQUENTIAL','GROUPS']},groups:{type:'array',items:{type:'array',items:{type:'object',properties:{stepId:{type:'string',format:'uuid'},ordinal:{type:'integer',minimum:1},offsetMs:{type:'integer',minimum:0}},additionalProperties:false}}}},required:['mode'],additionalProperties:false};
+        if(payloadAnyOf)payloadAnyOf.push(...['observationUnit','schedule'].map(key=>({required:[key]})));
       }
       inputSchema = {
         type: 'object',

@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fitAtlm, normalizeAgentTask } from '../worker/atlm/model.js';
 import { processAtlmSampleRefresh } from '../worker/atlm/sample-refresh.js';
-import { context, OWNER, PLAN, call, ok, mcp, plannedAtlm, completeAtlm, taskV4 } from './fixtures/tracker-db.mjs';
+import { atlmAssessment, context, OWNER, PLAN, call, ok, mcp, plannedAtlm, completeAtlm, taskV4 } from './fixtures/tracker-db.mjs';
 
 const modulePath = process.env.PLAYWRIGHT_MODULE || 'playwright';
 const { chromium } = await import(modulePath.startsWith('/') ? pathToFileURL(modulePath).href : modulePath);
@@ -577,8 +577,29 @@ try {
   assert.ok(modelRequests().every(request => request.method === 'GET'));
   const legacyPath = /^\/api\/tracker\/(atlm-dataset|estimation-model|estimation-training-history)(\/|$)/;
   assert.equal(requests.some(item => legacyPath.test(item.path)), false);
+  await settings.locator('#atlm-step-models summary').click();
+  await settings.getByText('Этапные модели ещё не зарегистрированы.',{exact:true}).waitFor();
+  controlled=false;
+  const stagePlan=crypto.randomUUID();
+  await ok(c,'CreatePlan',{planId:stagePlan,title:'Проверка этапного прогноза',observationUnit:'STEP',
+    planText:'## Этап 1. Проверка\nПроверить условия.',schedule:{mode:'SEQUENTIAL'},
+    planCreatedAt:{precision:'dateOnly',on:'2026-10-01',timeZone:'UTC'}});
+  const stepId=c.db.sqlite.prepare('SELECT step_id FROM plan_steps WHERE plan_id=?').get(stagePlan).step_id;
+  const req=(await mcp(c,'GetTaskAssessment',{planId:stagePlan,stepId})).value.result.structuredContent;
+  const stageInput=await atlmAssessment(c,stagePlan,taskV4(),{stepId,expectedRequirementsDigest:req.currentRequirementsDigest,
+    predictionRequest:{method:'ATLM',methodVersion:1}});
+  await ok(c,'RecordAssessment',stageInput,0);await ok(c,'StartPlan',{planId:stagePlan},0);
+  await ok(c,'SetStepStatus',{stepId,status:'RUNNING'},1);c.advance(60000);
+  await page.reload();await open(stagePlan);
+  await forecast().getByText(/Исходный прогноз/).first().waitFor();
+  const stageCard=forecast().locator('.atlm-step-forecasts details');
+  await stageCard.locator('summary').click();
+  assert.match(await stageCard.innerText(),/Активное время — 1 мин/);
+  assert.match(await stageCard.innerText(),/Ridge · основной/);
+  assert.match(await stageCard.innerText(),/нет активной модели этапов/);
+  await forecast().screenshot({path:resolve(artifacts,'step-forecast.png')});
   assert.deepEqual(errors, []);
-  console.log('Forecasts and read-only model overview: browser checks passed.');
+  console.log('Forecasts, STEP facts, and read-only model overview: browser checks passed.');
 } finally {
   releaseHeld?.();
   holdModel?.release.resolve();

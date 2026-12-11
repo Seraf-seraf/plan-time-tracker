@@ -99,6 +99,38 @@ export const UI_ATLM = String.raw`(()=>{
     }
     target.append(details);
   }
+  function renderStepEstimate(body,data) {
+    const notes={SEQUENTIAL:"последовательно",GROUPS:"группы с учётом перекрытий",UNKNOWN:"порядок не указан"};
+    const missing={NO_ACTIVE_STEP_MODEL:"нет активной модели этапов",RANK_DEFICIENT:"в матрице признаков зависимые столбцы",
+      MISSING_STEP_FORECAST:"нет прогноза для части этапов",UNKNOWN_SCHEDULE:"порядок не указан",
+      NO_EMPIRICAL_STEP_CALIBRATION:"недостаточно данных для эмпирического интервала",NO_PLAN_INTERVAL_CALIBRATION:"интервал плана не калиброван"};
+    const readable=e=>Number.isSafeInteger(e?.pointMs)?minutes(e.pointMs):(missing[e?.reason]||e?.reason||"нет данных");
+    const aggregate=data.serverEstimation;
+    body.append(make("p",(data.source==="FROZEN_INPUT"?"Исходный прогноз — ":"Прогноз плана — ")+readable(aggregate),"atlm-point"));
+    body.append(make("p","Расписание — "+notes[data.schedule.mode]+". Основной метод — Ridge.","atlm-note"));
+    if(aggregate.pointMs===null&&Number.isSafeInteger(aggregate.lowerBoundMs))body.append(make("p",
+      "Границы по расписанию — "+minutes(aggregate.lowerBoundMs)+" – "+minutes(aggregate.upperBoundMs),"atlm-note"));
+    if(data.remaining)body.append(make("p","Остаток — "+readable(data.remaining),"atlm-step-remaining"));
+    if(data.assessmentReadiness)body.append(make("p","Размечено этапов "+data.assessmentReadiness.readyCount+" из "+data.assessmentReadiness.stepCount,"atlm-readiness"));
+    body.append(make("p","Обучение охватило "+data.trainingSteps+" этапов и "+data.trainingPlans+" независимых планов.","atlm-note"));
+    const byId=new Map((data.remaining?.steps||[]).map(r=>[r.stepId,r]));
+    const group=make("div",null,"atlm-step-forecasts");
+    for(const step of data.steps){
+      const card=make("details"), measured=byId.get(step.stepId);
+      card.append(make("summary",step.title+" · "+readable(step)));
+      const methods=make("dl");
+      for(const [engine,label] of [["OLS","OLS"],["RIDGE","Ridge · основной"],["BAYESIAN","Bayesian"]])
+        methods.append(make("dt",label),make("dd",readable(step.forecastsByEngine[engine])));
+      card.append(methods);
+      if(measured)card.append(make("p","Активное время — "+(measured.stepActiveMs===null?"нет замера":minutes(measured.stepActiveMs))+
+        ". Остаток — "+readable(measured)+(measured.exhausted?". Исходный прогноз исчерпан.":".")));
+      const interval=step.interval;
+      card.append(make("p",interval?.status==="AVAILABLE"?"Эмпирический интервал "+Math.round(interval.nominalCoverage*100)+"% — "+
+        minutes(interval.lowerMs)+" – "+minutes(interval.upperMs):"Эмпирический интервал — "+(missing[interval?.reason]||"нет данных"),"atlm-note"));
+      group.append(card);
+    }
+    body.append(group);
+  }
   async function loadPlan(planId,retry=0){
     if(!planId||planRoot.dataset.planId!==planId)return;
     const token=++planToken;planAbort?.abort();planAbort=new AbortController();
@@ -120,6 +152,10 @@ export const UI_ATLM = String.raw`(()=>{
       if(data.forecastAvailability?.deleted===true){panel.remove();return;}
       if(data.forecastAvailability?.canRefreshSaved===false)refresh.remove();
       if(data.forecastAvailability?.canRefreshSaved===true&&planRoot.dataset.planStatus==="PLANNED"&&!refresh.isConnected)toolbar.append(refresh);
+      if(data.observationUnit==="STEP"){
+        renderStepEstimate(body,data);
+        return;
+      }
       let planData=null,task=null,planError=false,taskError=false;
       try {planData=(await api("/api/plans/"+encodeURIComponent(planId),{signal:planAbort.signal})).plan;}
       catch(error){if(error.name==="AbortError")throw error;planError=true;}

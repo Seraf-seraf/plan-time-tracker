@@ -1,4 +1,4 @@
-import { dbFirst, hashCommandInput, parseColumn } from '../shared/index.js';
+import { dbAll, dbFirst, hashCommandInput, parseColumn } from '../shared/index.js';
 import { ATLM_FEATURE_VERSION, normalizeAgentTask } from './model.js';
 
 async function assessmentReadiness(assessment, savedDigest, requirementsDigest) {
@@ -85,3 +85,19 @@ async function readinessFromRow(row) {
 }
 
 export { assessmentReadiness, planStartReadiness, readinessFromRow };
+
+export async function stepAssessmentRows(db,ownerId,planId) {
+  return dbAll(db,`SELECT s.step_id,s.status,s.ordinal,s.title,t.requirements_json,a.requirements_digest,a.assessment_json,
+    a.assessment_id,a.revision,a.sequence FROM plan_steps s JOIN assessment_targets t ON s.owner_id=t.owner_id
+    AND s.plan_id=t.plan_id AND s.step_id=t.step_id LEFT JOIN assessment_revisions a ON a.sequence=(
+    SELECT max(r.sequence) FROM assessment_revisions r WHERE r.owner_id=s.owner_id AND r.plan_id=s.plan_id AND r.step_id=s.step_id)
+    WHERE s.owner_id=? AND s.plan_id=? ORDER BY s.ordinal`,ownerId,planId);
+}
+export async function stepReadiness(db,ownerId,planId,rows) {
+  const stages=await Promise.all((rows??await stepAssessmentRows(db,ownerId,planId)).map(async row=>
+    ({stepId:row.step_id,assessmentId:row.assessment_id,revision:row.revision,...await readinessFromRow(row)})));
+  const missing=stages.filter(s=>s.status!=='READY');
+  return {observationUnit:'STEP',status:stages.length&&!missing.length?'READY':'INCOMPLETE',
+    code:missing[0]?.code??(stages.length?null:'ASSESSMENT_REQUIRED'),stepCount:stages.length,readyCount:stages.length-missing.length,
+    missingStepIds:missing.map(s=>s.stepId),steps:stages};
+}

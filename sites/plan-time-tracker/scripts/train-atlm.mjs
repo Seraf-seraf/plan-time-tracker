@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {STEP_RECIPE, trainStepModel, evaluateStepModel} from '../worker/atlm/step-model.js';
 
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
@@ -85,8 +86,9 @@ function commandPaths(args) {
   };
 }
 
-async function codeReference() {
-  const files = await Promise.all(ATLM_TEACHER_CODE_PATHS.map(async (relativePath) => ({
+async function codeReference(step = false) {
+  const paths = step ? [...ATLM_TEACHER_CODE_PATHS, 'worker/atlm/step-model.js'] : ATLM_TEACHER_CODE_PATHS;
+  const files = await Promise.all(paths.map(async (relativePath) => ({
     path: relativePath,
     sha256: sha256(await readFile(new URL('../' + relativePath, import.meta.url))),
   })));
@@ -343,7 +345,7 @@ function trainingOutput(input, fit, evaluation, provenance, calibration) {
   if (artifact) {
     const registration = jsonFile({
       schemaVersion: 1,
-      contract: 'atlm-model-revision',
+      contract: artifact.observationUnit === 'STEP' ? 'atlm-step-model-bundle-v1' : 'atlm-model-revision',
       datasetRevisionId: input.datasetRevisionId,
       datasetDigest: input.datasetDigest,
       artifact,
@@ -444,21 +446,27 @@ async function main(args) {
     if (process.versions.node.split('.')[0] !== REQUIRED_NODE_MAJOR) {
       throw appError('UNSUPPORTED_NODE_VERSION', 'The local recipe requires Node.js 24.');
     }
-    const [datasetBytes, recipeBytes, codeRef] = await Promise.all([
-      readFile(options.datasetPath), readFile(options.recipePath), codeReference(),
+    const [datasetBytes, recipeBytes] = await Promise.all([
+      readFile(options.datasetPath), readFile(options.recipePath),
     ]);
     const datasetDigest = sha256(datasetBytes);
     const value = decodeJson(datasetBytes, 'INVALID_DATASET_JSON');
-    const recipe = parseAtlmTeacherRecipe(
-      decodeJson(recipeBytes, 'INVALID_RECIPE_JSON'), value?.datasetRevisionId, datasetDigest,
-    );
-    const { dataset, trainingRows } = readAtlmTeacherDataset(value);
+    const isStep = value?.contract === 'atlm-step-dataset-v1';
+    const codeRef = await codeReference(isStep);
+    const rawRecipe = decodeJson(recipeBytes, 'INVALID_RECIPE_JSON');
+    if (isStep && (rawRecipe.recipeId !== STEP_RECIPE || rawRecipe.datasetRevisionId !== value.datasetRevisionId
+      || rawRecipe.datasetDigest !== datasetDigest || rawRecipe.schemaVersion !== 2)) {
+      throw appError('INVALID_RECIPE', 'STEP recipe must pin the dataset identity and exact file digest.');
+    }
+    const recipe = isStep ? rawRecipe : parseAtlmTeacherRecipe(rawRecipe,value?.datasetRevisionId,datasetDigest);
+    const { dataset, trainingRows } = isStep ? {dataset:value,trainingRows:value.rows.filter(r=>r.assignment==='TRAIN' && r.eligibility==='ELIGIBLE')}
+      : readAtlmTeacherDataset(value);
     const input = {
       datasetRevisionId: dataset.datasetRevisionId,
       datasetDigest,
       recipeId: recipe.recipeId,
       recipeDigest: sha256(recipeBytes),
-      trainerVersion: atlmTeacherProtocolVersion(recipe),
+      trainerVersion: isStep ? STEP_RECIPE : atlmTeacherProtocolVersion(recipe),
       codeDigest: codeRef.digest,
       method: ATLM_METHOD,
       runtime: { node: process.versions.node, platform: process.platform, arch: process.arch },
@@ -468,8 +476,18 @@ async function main(args) {
       progress('REUSED', { status: run.status, reason: run.reason });
     } else {
       progress('VALIDATED', { rowCount: dataset.rows.length, eligibleCount: trainingRows.length });
-      const result = await train(dataset, trainingRows, recipe, input, codeRef);
-      const finalCode = await codeReference();
+      let result;
+      if (isStep) {
+        const artifact = await trainStepModel(dataset,datasetDigest);
+        const evaluation = await evaluateStepModel(dataset,artifact);
+        const ridge = artifact.engines.RIDGE;
+        result = trainingOutput(input,{artifact:ridge.status==='AVAILABLE'?artifact:null,reason:ridge.reason??null},
+          evaluation,{recipeId:STEP_RECIPE,observationUnit:'STEP',stepCount:artifact.stepCount,planCount:artifact.planCount,
+            sources:artifact.sources,codeRef},evaluation.calibration);
+      } else {
+        result = await train(dataset, trainingRows, recipe, input, codeRef);
+      }
+      const finalCode = await codeReference(isStep);
       if (finalCode.digest !== codeRef.digest) {
         throw appError('CODE_CHANGED_DURING_RUN', 'Numerical source files changed during training.');
       }

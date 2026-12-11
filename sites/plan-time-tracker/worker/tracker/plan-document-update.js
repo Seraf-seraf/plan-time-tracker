@@ -1,7 +1,8 @@
+import {nextStepSettings,planSettings,requireStepSchema,writeStepSettings} from '../atlm/step-scope.js';
 import { appError, dbFirst, messageFor } from '../shared/index.js';
 import { revisePlanDocument, validateDocumentUpdate } from './plan-document.js';
 
-function preparePlanAssessmentTargets(db, ownerId, planId, plan, guard, guardArgs) {
+function preparePlanAssessmentTargets(db, ownerId, planId, plan, guard, guardArgs, unit='PLAN') {
   return [
     db.prepare(
       `INSERT INTO assessment_targets(owner_id,plan_id,step_id,requirements_json)
@@ -11,12 +12,16 @@ function preparePlanAssessmentTargets(db, ownerId, planId, plan, guard, guardArg
     ).bind(ownerId, planId, JSON.stringify(plan), ownerId, planId, ...guardArgs),
     db.prepare(
       `INSERT INTO assessment_targets(owner_id,plan_id,step_id,requirements_json)
-      SELECT s.owner_id,s.plan_id,s.step_id,json_object('plan',json_extract(t.requirements_json,'$.plan'),
-        'step',json_object('stepId',s.step_id,'title',s.title,'content',s.content))
+      SELECT s.owner_id,s.plan_id,s.step_id,json_object('plan',json(CASE WHEN ?='STEP'
+        THEN json_set(json_remove(json_extract(t.requirements_json,'$.plan'),'$.planText'),'$.preamble',
+          substr(json_extract(t.requirements_json,'$.plan.planText'),1,max(0,instr(json_extract(t.requirements_json,'$.plan.planText'),
+            (SELECT first.content FROM plan_steps first WHERE first.owner_id=s.owner_id AND first.plan_id=s.plan_id ORDER BY ordinal LIMIT 1))-1)))
+        ELSE json_extract(t.requirements_json,'$.plan') END),
+        'step',json_object('stepId',s.step_id,'title',s.title,'content',CASE WHEN ?='STEP' THEN rtrim(s.content,char(10)||char(13)||' '||char(9)) ELSE s.content END))
       FROM plan_steps s JOIN assessment_targets t
         ON t.owner_id=s.owner_id AND t.plan_id=s.plan_id AND t.step_id IS NULL
       WHERE s.owner_id=? AND s.plan_id=? AND ${guard}`,
-    ).bind(ownerId, planId, ...guardArgs),
+    ).bind(unit,unit,ownerId, planId, ...guardArgs),
   ];
 }
 
@@ -26,6 +31,7 @@ async function updatePlanDocumentBatch(db, insertReceipt, receiptValues, envelop
   const { planId } = payload;
   const current = await dbFirst(db,
     `SELECT p.title,p.version,p.status,p.first_started_at,p.deleted_at,d.markdown,
+      (SELECT json_extract(t.requirements_json,'$.plan') FROM assessment_targets t WHERE t.owner_id=p.owner_id AND t.plan_id=p.plan_id AND t.step_id IS NULL) AS plan_scope,
       (SELECT json_group_array(json_object('step_id',step_id,'ordinal',ordinal,'title',title,'content',content))
          FROM (SELECT * FROM plan_steps WHERE owner_id=p.owner_id AND plan_id=p.plan_id ORDER BY ordinal)) AS steps
      FROM plans p LEFT JOIN plan_documents d USING(owner_id,plan_id)
@@ -37,9 +43,15 @@ async function updatePlanDocumentBatch(db, insertReceipt, receiptValues, envelop
   if (current.status !== 'PLANNED' || current.first_started_at !== null)
     throw appError('INVALID_TRANSITION', 'Документ можно менять только до первого запуска плана.', 409);
 
-  const fullSections = validateDocumentUpdate(payload);
-  const oldSteps = JSON.parse(current.steps);
-  const revision = revisePlanDocument(payload, current.markdown, oldSteps, fullSections);
+  const {observationUnit,schedule,...document}=payload;
+  const oldSteps=JSON.parse(current.steps);
+  const hasDocument=document.planText!==undefined || document.stepEdits!==undefined;
+  if(!hasDocument && Object.keys(document).some(k=>k!=='planId'))throw appError('VALIDATION_ERROR','Настройки этапов передаются отдельно от метаданных.');
+  const revision=hasDocument?revisePlanDocument(document,current.markdown,oldSteps,validateDocumentUpdate(document)):
+    {markdown:current.markdown,steps:oldSteps.map(s=>({stepId:s.step_id,ordinal:s.ordinal,title:s.title,content:s.content,changed:false})),removed:[]};
+  if(observationUnit!==undefined || schedule!==undefined)await requireStepSchema(db);
+  const previous=await planSettings(db,ownerId,planId);
+  const settings=nextStepSettings(payload,revision.steps,previous);
   const removed = JSON.stringify(revision.removed);
   const nonce = crypto.randomUUID();
   const guard = `EXISTS(SELECT 1 FROM command_receipts WHERE owner_id=? AND command_id=?
@@ -74,6 +86,7 @@ async function updatePlanDocumentBatch(db, insertReceipt, receiptValues, envelop
   const oldOrdinalMax = oldSteps.at(-1)?.ordinal ?? 0;
   const statements = [
     receipt,
+    ...(previous.scheduleVersion || observationUnit!==undefined || schedule!==undefined ? [writeStepSettings(db,ownerId,planId,settings,guard,guardArgs)] : []),
     db.prepare(`DELETE FROM assessment_targets WHERE owner_id=? AND plan_id=? AND ${guard}`)
       .bind(ownerId, planId, ...guardArgs),
     db.prepare(`DELETE FROM plan_steps WHERE owner_id=? AND plan_id=? AND ${guard}
@@ -93,11 +106,11 @@ async function updatePlanDocumentBatch(db, insertReceipt, receiptValues, envelop
       WHERE owner_id=? AND plan_id=? AND ${guard} AND step_id IN (SELECT value FROM json_each(?))`)
       .bind(nowMs, ownerId, planId, ...guardArgs,
         JSON.stringify(revision.steps.filter(step => step.changed).map(step => step.stepId))),
-    db.prepare(`INSERT INTO plan_documents(owner_id,plan_id,markdown) SELECT ?,?,? WHERE ${guard}
+    db.prepare(`INSERT INTO plan_documents(owner_id,plan_id,markdown) SELECT ?,?,? WHERE ? IS NOT NULL AND ${guard}
       ON CONFLICT(owner_id,plan_id) DO UPDATE SET markdown=excluded.markdown`)
-      .bind(ownerId, planId, revision.markdown, ...guardArgs),
+      .bind(ownerId, planId, revision.markdown, revision.markdown, ...guardArgs),
     ...preparePlanAssessmentTargets(db, ownerId, planId,
-      { title: current.title, planText: revision.markdown }, guard, guardArgs),
+      hasDocument ? {title:current.title,planText:revision.markdown} : JSON.parse(current.plan_scope), guard, guardArgs,settings.observationUnit),
     db.prepare(`UPDATE plans SET version=version+1 WHERE owner_id=? AND plan_id=? AND ${guard}`)
       .bind(ownerId, planId, ...guardArgs),
     db.prepare(`UPDATE command_receipts SET payload_json='{}',

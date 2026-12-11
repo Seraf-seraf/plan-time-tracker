@@ -1,4 +1,7 @@
-import { assessmentReadiness, planStartReadiness, readinessFromRow } from '../atlm/readiness.js';
+import {plannedStepForecast} from '../atlm/step-forecast.js';
+import {observationUnitColumn,requireStepSchema,stepSchemaReady,nextStepSettings,planSettings,writeStepSettings} from '../atlm/step-scope.js';
+import { readStepMeasurements } from './step-time.js';
+import { assessmentReadiness, planStartReadiness, readinessFromRow,stepReadiness } from '../atlm/readiness.js';
 import { ATLM_REVISION_LIMITS, ATLM_REVISION_TEACHER_RECIPE_IDS, ATLM_REVISION_TOOL_SCHEMAS } from '../atlm/revisions.js';
 import {
   ATLM_TEACHER_RECIPE_ID_V4, TEACHER_REVIEWED_ANNOTATIONS_CONTRACT, TEACHER_REVIEWED_DATASET_CONTRACT,
@@ -60,7 +63,7 @@ import { atlmDiagnostics } from '../atlm/serving.js';
 import { isDocumentUpdate, parsePlanDocument } from './plan-document.js';
 import { preparePlanAssessmentTargets, updatePlanDocumentBatch } from './plan-document-update.js';
 
-const FORECAST_METRICS = ['PLAN_ACTIVE', 'CALENDAR', 'PAUSED'];
+const FORECAST_METRICS = ['PLAN_ACTIVE', 'CALENDAR', 'PAUSED', 'STEP_ACTIVE'];
 
 const assessmentPayloadSchema = {
   type: 'object',
@@ -197,8 +200,8 @@ function validateAssessmentCommand(envelope) {
     f = p.forecast,
     c = p.complexity;
   if (Object.hasOwn(p.context, 'agentTask')) normalizeAgentTask(p.context.agentTask);
-  if (p.predictionRequest && (p.stepId !== undefined || !Object.hasOwn(p.context, 'agentTask')))
-    throw appError('VALIDATION_ERROR', 'predictionRequest requires plan-level agentTask v4.');
+  if (p.predictionRequest && !Object.hasOwn(p.context, 'agentTask'))
+    throw appError('VALIDATION_ERROR', 'predictionRequest requires agentTask v4.');
   if (!isSnapshotDigest(p.expectedRequirementsDigest))
     throw appError(
       'VALIDATION_ERROR',
@@ -429,13 +432,13 @@ async function readEstimationHistory(db, ownerId, args, nowMs) {
         plan,
         intervals,
         windows: intervals.map((i) => clip(i.start_ms, i.end_ms ?? asOf)),
-        snapshot: await readPlanExecutionSnapshot(db, ownerId, target.planId, nowMs),
+        steps: await dbAll(db,'SELECT step_id,status FROM plan_steps WHERE owner_id=? AND plan_id=?',ownerId,target.planId),
       };
       cache.set(target.planId, info);
       allIntervals.push(...info.windows);
     }
-    const { plan, intervals, windows, snapshot } = info,
-      step = target.stepId ? snapshot.steps.find((s) => s.step_id === target.stepId) : null;
+    const { plan, intervals, windows, steps } = info,
+      step = target.stepId ? steps.find((s) => s.step_id === target.stepId) : null;
     if (target.stepId && !step) throw appError('STEP_NOT_FOUND', messageFor('STEP_NOT_FOUND'), 404);
     const measured = plan.first_started_at != null && plan.first_started_at <= asOf,
       active = measured && intervals.length > 0,
@@ -443,8 +446,19 @@ async function readEstimationHistory(db, ownerId, args, nowMs) {
       calendarMs = measured
         ? elapsed([clip(plan.first_started_at, plan.finished_at ?? asOf)])
         : null;
+    let stageFact;
+    if (step) {
+      if (!info.stepTimes) {
+        const times = await readStepMeasurements(db, ownerId, target.planId, range, asOf);
+        info.stepTimes = new Map(times.map(t => [t.stepId,t]));
+      }
+      const time = info.stepTimes.get(target.stepId);
+      stageFact = { stepActiveMs: time?.activeMs ?? null, firstMeasuredAt: time?.firstMeasuredAt ?? null,
+        measurementQuality: time?.measurementQuality ?? 'UNMEASURED', stepTimeSource: 'step_work_intervals ∩ work_intervals' };
+    }
     facts.push({
       ...target,
+      ...stageFact,
       source: 'server work_intervals',
       units: 'ms',
       planStatus: plan.status,
@@ -452,10 +466,10 @@ async function readEstimationHistory(db, ownerId, args, nowMs) {
       calendarMs,
       pausedMs: active ? Math.max(0, calendarMs - planActiveMs) : null,
       intervals,
-      currentReadiness: step ? step.readyToFinish : snapshot.plan.completion.readyToFinish,
+      currentReadiness: step ? step.status==='DONE' : steps.every(s=>s.status==='DONE'),
       limitations: [
         'readiness is current, not historical asOf',
-        'time is measured for the parent plan',
+        'planActiveMs, calendarMs and pausedMs refer to the parent plan',
       ],
     });
   }
@@ -616,6 +630,8 @@ async function executeTrackerCommand(db, identity, envelope, channel, nowMs) {
   let predictionKeyColumn = 'snapshot_key';
   let predictionInputKey = null;
   if (envelope.commandType === 'RecordAssessment') {
+    if (input.stepId && input.predictionRequest && (await planSettings(db,identity.ownerId,input.planId)).observationUnit!=='STEP')
+      throw appError('VALIDATION_ERROR','Для прогноза по этапу выберите режим STEP.');
     const target = await assessmentTarget(db, identity.ownerId, input.planId, input.stepId);
     const requirementsJson = target?.requirements_json || '{}';
     let storedInput = Object.hasOwn(input.context, 'agentTask')
@@ -629,18 +645,20 @@ async function executeTrackerCommand(db, identity, envelope, channel, nowMs) {
       : input;
     if (input.predictionRequest) {
       try {
-        const forecastInput = await currentForecastInput(db, identity.ownerId, input.planId);
+        const forecastInput = input.stepId ? null : await currentForecastInput(db, identity.ownerId, input.planId);
         const serverEstimation = await calculateAtlmEstimate(
           db,
           identity.ownerId,
           {
             planId: input.planId,
+            ...(input.stepId?{stepId:input.stepId}:{}),
             expectedRequirementsDigest: input.expectedRequirementsDigest,
             agentTask: storedInput.context.agentTask,
           },
           nowMs,
         );
-        if (usesTrainedModel(serverEstimation)) {
+        if(input.stepId){predictionInputKey=JSON.stringify([serverEstimation.activationVersion??0,serverEstimation.modelSourceValid==null?null:Number(serverEstimation.modelSourceValid)]);}
+        else if (usesTrainedModel(serverEstimation)) {
           predictionKeyColumn = 'model_key';
           if (forecastInput?.model_can_serve && forecastInput.active_model_id === serverEstimation.modelRevisionId) {
             predictionInputKey = forecastInput.model_key;
@@ -656,7 +674,7 @@ async function executeTrackerCommand(db, identity, envelope, channel, nowMs) {
         // the same command into a successful write. Genuine source failures still throw.
         if (
           error instanceof AppError &&
-          ['ASSESSMENT_CONTEXT_CHANGED', 'PLAN_NOT_FOUND'].includes(error.code)
+          ['ASSESSMENT_CONTEXT_CHANGED', 'PLAN_NOT_FOUND','STEP_NOT_FOUND','ATLM_FORECAST_SCOPE_CHANGED'].includes(error.code)
         )
           predictionPreparationError = error.code;
         else throw error;
@@ -692,7 +710,12 @@ async function executeTrackerCommand(db, identity, envelope, channel, nowMs) {
     if (envelope.commandType === 'RecordAssessment' && input.predictionRequest) {
       write = await db
         .prepare(
-          `WITH source AS (${CURRENT_FORECAST_INPUT_SQL})
+          `WITH source AS (${input.stepId?
+            `SELECT json_array(coalesce((SELECT max(version) FROM atlm_step_activations WHERE owner_id=?1),0),
+              (SELECT h.valid FROM atlm_step_activations a JOIN atlm_step_model_health h ON h.owner_id=a.owner_id AND h.id=a.model_id
+               WHERE a.owner_id=?1 ORDER BY version DESC LIMIT 1)) AS snapshot_key
+              FROM atlm_plan_settings WHERE owner_id=?1 AND plan_id=?2 AND observation_unit='STEP'`:
+            CURRENT_FORECAST_INPUT_SQL})
         INSERT OR IGNORE INTO command_receipts
         (owner_id,command_id,payload_hash,command_type,plan_id,expected_version,server_now_ms,actor_id,actor_type,payload_json,outcome_code,result_json,recorded_at)
         SELECT ?,?,?,?,?,?,?,?,?,?,CASE
@@ -773,6 +796,11 @@ async function createPlanBatch(db, insertReceipt, receiptValues, payload, nowMs)
     AND json_extract(payload_json,'$.nonce')=? AND outcome_code='OK')`;
   const guardArgs = [ownerId, commandId, nonce];
   const statements = [insertion];
+  if(payload.observationUnit!==undefined || payload.schedule!==undefined){
+    await requireStepSchema(db);
+    const config=nextStepSettings(payload,documentSteps??[],null);
+    statements.push(writeStepSettings(db,ownerId,planId,config,guard,guardArgs));
+  }
   if (planText !== undefined) {
     statements.push(
       db
@@ -794,7 +822,7 @@ async function createPlanBatch(db, insertReceipt, receiptValues, payload, nowMs)
   }
   const plan =
     planText === undefined ? { title, description, acceptanceCriteria } : { title, planText };
-  statements.push(...preparePlanAssessmentTargets(db, ownerId, planId, plan, guard, guardArgs));
+  statements.push(...preparePlanAssessmentTargets(db, ownerId, planId, plan, guard, guardArgs,payload.observationUnit));
   statements.push(
     db
       .prepare(
@@ -831,7 +859,7 @@ async function executeCommand(db, identity, envelope, channel, nowMs) {
   }
 
   const payload = { ...envelope.payload };
-  if (Object.hasOwn(payload, 'atlmStartForecast'))
+  if ((Object.hasOwn(payload, 'atlmStartForecast') || Object.hasOwn(payload,'stepStart')))
     throw appError('VALIDATION_ERROR', 'atlmStartForecast — служебный параметр сервера.');
   if (['DeletePlan', 'RestorePlan'].includes(envelope.commandType)) {
     assertExactKeys(
@@ -856,7 +884,7 @@ async function executeCommand(db, identity, envelope, channel, nowMs) {
     assertSafeMetadataText(payload.reason, 'reason');
   }
   let planId = payload.planId || null;
-  const documentUpdate = envelope.commandType === 'UpdatePlanMetadata' && isDocumentUpdate(payload);
+  const documentUpdate = envelope.commandType === 'UpdatePlanMetadata' && (isDocumentUpdate(payload) || payload.observationUnit!==undefined || payload.schedule!==undefined);
   if (envelope.commandType === 'CreatePlan') {
     for (const field of ['documentSteps', 'requirementsTargets'])
       if (Object.hasOwn(payload, field))
@@ -951,6 +979,7 @@ async function executeCommand(db, identity, envelope, channel, nowMs) {
     envelope.commandType === 'StartPlan'
       ? await currentForecastInput(db, identity.ownerId, planId)
       : null;
+  const startSettings=start ? await planSettings(db,identity.ownerId,planId) : null;
   const firstStart =
     start?.status === 'PLANNED' && start.first_started_at === null && start.deleted_at === null;
   const actorType = channel === 'mcp' ? 'agent' : 'user';
@@ -970,7 +999,15 @@ async function executeCommand(db, identity, envelope, channel, nowMs) {
   let receiptInserted = false;
   for (let attempt = 1; attempt <= CURRENT_FORECAST_MAX_READ_ATTEMPTS; attempt++) {
     let statement;
-    if (firstStart) {
+    if (firstStart && startSettings.observationUnit==='STEP') {
+      const current=await plannedStepForecast(db,identity.ownerId,planId,startSettings,nowMs);
+      const ready=current.assessmentReadiness.status==='READY';
+      statement=db.prepare(`${insertReceipt} SELECT ?,?,?,?,?,?,?,?,?,?,CASE WHEN
+        (SELECT version FROM plans WHERE owner_id=? AND plan_id=?)<>? THEN 'VERSION_CONFLICT' ELSE ? END,?,?`)
+        .bind(...receiptValues,JSON.stringify(ready?{...payload,stepStart:current.snapshot}:payload),
+          identity.ownerId,planId,envelope.expectedVersion,ready?'PENDING':current.assessmentReadiness.code,
+          ready?null:JSON.stringify({assessmentReadiness:current.assessmentReadiness}),nowMs);
+    } else if (firstStart) {
       let current;
       try {
         current = await currentPlanForecast(db, identity.ownerId, planId, nowMs);
@@ -1250,7 +1287,7 @@ async function listPlans(db, ownerId, nowMs, filter = {}, cardsOnly = false) {
       FROM work_intervals w JOIN plan_page p ON p.owner_id=w.owner_id AND p.plan_id=w.plan_id
       GROUP BY w.owner_id,w.plan_id
     )
-    SELECT p.*,
+    SELECT p.*, ${await observationUnitColumn(db)} AS observation_unit,
       COALESCE(i.intervals_json,'[]') AS intervals_json,
       (SELECT COUNT(*) FROM tracker_incomplete_steps x WHERE x.owner_id=p.owner_id AND x.plan_id=p.plan_id) AS incompleteStepCount,
       (SELECT COUNT(*) FROM plan_steps s WHERE s.owner_id=p.owner_id AND s.plan_id=p.plan_id) AS enabled,
@@ -1334,9 +1371,10 @@ async function planSummary(db, ownerId, row, nowMs, intervalRows, summary) {
       row.plan_id,
     ));
   return {
+    observationUnit:row.observation_unit??'PLAN',
     ...(row.status === 'PLANNED' && row.deleted_at === null
       ? {
-          assessmentReadiness: summary
+          assessmentReadiness: row.observation_unit==='STEP' ? await stepReadiness(db,ownerId,row.plan_id) : summary
             ? await readinessFromRow(summary.requirements_json ? summary : null)
             : await planStartReadiness(db, ownerId, row.plan_id),
         }
@@ -1383,7 +1421,7 @@ async function readPlanSnapshot(db, ownerId, planId, nowMs, includeSteps = false
     : "'[]'";
   const row = await dbFirst(
     db,
-    `SELECT p.*,d.markdown,
+    `SELECT p.*,d.markdown,${await observationUnitColumn(db)} AS observation_unit,
       (SELECT COUNT(*) FROM tracker_incomplete_steps s WHERE s.owner_id=p.owner_id AND s.plan_id=p.plan_id) AS incompleteStepCount,
       (SELECT COUNT(*) FROM plan_steps s WHERE s.owner_id=p.owner_id AND s.plan_id=p.plan_id) AS enabled,
       t.requirements_json,a.assessment_json,a.requirements_digest,
@@ -1425,48 +1463,12 @@ async function buildStepAnalytics(db, ownerId, planId, filter, nowMs) {
   const asOf = filter.asOf == null ? nowMs : Number(filter.asOf);
   if (!Number.isSafeInteger(asOf) || asOf < 0 || asOf > nowMs)
     throw appError('VALIDATION_ERROR', 'Некорректное время отчёта.');
-  const row = await dbFirst(
-    db,
-    `SELECT p.plan_id,
-    (SELECT json_group_array(json_object('stepId',step_id,'ordinal',ordinal,'title',title)) FROM
-      (SELECT step_id,ordinal,title FROM plan_steps WHERE owner_id=?1 AND plan_id=?2 AND created_at<=?3 ORDER BY ordinal)) AS steps,
-    (SELECT json_group_array(json_object('stepId',i.step_id,'startMs',i.start_ms,'endMs',i.end_ms))
-      FROM step_work_intervals i JOIN plan_steps s ON s.owner_id=i.owner_id AND s.step_id=i.step_id
-      WHERE s.owner_id=?1 AND s.plan_id=?2 AND i.start_ms<=?3) AS windows,
-    (SELECT json_group_array(json_object('startMs',start_ms,'endMs',end_ms)) FROM work_intervals
-      WHERE owner_id=?1 AND plan_id=?2 AND start_ms<=?3) AS intervals
-    FROM plans p WHERE p.owner_id=?1 AND p.plan_id=?2 AND p.deleted_at IS NULL`,
-    ownerId,
-    planId,
-    asOf,
-  );
-  if (!row) throw appError('PLAN_NOT_FOUND', messageFor('PLAN_NOT_FOUND'), 404);
-  const windows = JSON.parse(row.windows),
-    intervals = JSON.parse(row.intervals);
-  const endMs = Math.min(range.endMs, asOf);
-  const steps = JSON.parse(row.steps).map((step) => {
-    const recorded = windows.filter((window) => window.stepId === step.stepId);
-    let activeMs = recorded.length ? 0 : null;
-    for (const window of recorded)
-      for (const interval of intervals) {
-        activeMs += Math.max(
-          0,
-          Math.min(window.endMs ?? asOf, interval.endMs ?? asOf, endMs) -
-            Math.max(window.startMs, interval.startMs, range.startMs),
-        );
-      }
-    return {
-      ...step,
-      activeMs,
-      firstMeasuredAt: recorded.length
-        ? Math.min(...recorded.map((window) => window.startMs))
-        : null,
-    };
-  });
+  const steps = await readStepMeasurements(db, ownerId, planId, range, asOf);
   return { planId, period: { from: filter.from, to: filter.to, timeZone }, asOf, steps };
 }
 
 async function readTrackerCapabilities(db, ownerId) {
+  const stagesAvailable=await stepSchemaReady(db);
   return {
     available: true,
     schemaVersion: 2,
@@ -1490,6 +1492,10 @@ async function readTrackerCapabilities(db, ownerId) {
       historyMaxLimit: 100,
       methodologyControlsExecution: true,
       atlm: {
+        observationUnits:stagesAvailable?['PLAN','STEP']:['PLAN'],defaultObservationUnit:'PLAN',stepSchemaStatus:stagesAvailable?'READY':'MIGRATION_0034_REQUIRED',
+        stageForecast:stagesAvailable?{featureSchema:'agent-task-v4',metric:'STEP_ACTIVE',pointEngine:'RIDGE',
+          schedules:['SEQUENTIAL','GROUPS','UNKNOWN'],datasetContract:'atlm-step-dataset-v1',recipeId:'atlm-step-ridge-v1',
+          stepSnapshotIdField:'stepSnapshotId',modelRevisionPrefix:'step:',independentActivation:true}:null,
         formatVersion: 1,
         method: { ...ATLM_METHOD },
         inputSchemaVersion: 'agent-task-v4',

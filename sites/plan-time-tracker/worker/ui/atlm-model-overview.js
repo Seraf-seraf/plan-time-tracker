@@ -9,6 +9,7 @@ export const atlmModelOverviewHtml = '<article class="panel atlm-model-overview"
     '<div id="atlm-model-skeleton" class="model-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>' +
     '<div id="atlm-model-body" hidden>' +
       '<div id="atlm-model-current"></div>' +
+      '<details id="atlm-step-models"><summary>Модели этапов</summary><div role="status"></div><button type="button" hidden>Показать ещё</button></details>' +
       '<section class="model-section" aria-labelledby="atlm-model-data-heading">' +
         '<h3 id="atlm-model-data-heading">Данные</h3><div id="atlm-model-data"></div>' +
         '<details id="atlm-model-data-details" hidden><summary>Сведения о данных</summary><div id="atlm-model-dataset"></div></details>' +
@@ -47,6 +48,34 @@ export const atlmModelOverviewScript = String.raw`
 (() => {
   const panel = document.querySelector('#atlm-model-overview');
   if (!panel) return;
+  const stages=panel.querySelector('#atlm-step-models'), stageList=stages.querySelector('div'), moreStages=stages.querySelector('button');
+  let stageCursor=null, stageRequest;
+  async function loadStageModels(append=false){
+    stageRequest?.abort();
+    const controller=new AbortController();stageRequest=controller;
+    if(!append){stageCursor=null;stageList.replaceChildren();}
+    moreStages.hidden=true;
+    const url=new URL('/api/tracker/model-revisions',location.origin);
+    url.searchParams.set('view','list');url.searchParams.set('observationUnit','STEP');
+    if(stageCursor)url.searchParams.set('cursor',stageCursor);
+    try{
+      const response=await fetch(url,{signal:controller.signal,cache:'no-store'}), data=await response.json();
+      if(!response.ok)throw new Error(data.error?.message||'Не удалось загрузить модели этапов.');
+      if(controller!==stageRequest)return;
+      if(!data.models.length&&!append)stageList.textContent='Этапные модели ещё не зарегистрированы.';
+      for(const row of data.models){
+        const line=document.createElement('p');
+        line.textContent='Ревизия '+row.revision+' · этапов '+row.stepCount+', планов '+row.planCount+
+          (data.activeModelRevisionId===row.modelRevisionId?' · выдаёт прогнозы':'');
+        stageList.append(line);
+      }
+      stageCursor=data.nextCursor;moreStages.textContent='Показать ещё';moreStages.hidden=!stageCursor;
+    }catch(error){if(controller.signal.aborted)return;
+      const line=document.createElement('p');line.textContent=error.message;stageList.append(line);
+      moreStages.textContent='Повторить загрузку';moreStages.hidden=false;}
+  }
+  stages.addEventListener('toggle',()=>{if(stages.open)void loadStageModels();else stageRequest?.abort();});
+  moreStages.addEventListener('click',()=>void loadStageModels(Boolean(stageCursor)));
   ${atlmEnginesScript}
   const get = (suffix) => panel.querySelector('#atlm-model-' + suffix);
   const registryUrl = '/api/tracker/model-revisions';

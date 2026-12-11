@@ -7,9 +7,11 @@ description: Сохранить исходные признаки и получ�
 
 Сохраните плановую оценку ATLM до первого запуска. `PLAN_ACTIVE` показывает полное время работы по таймеру. Для календарного срока нужен отдельный расчёт. Сложность и способ решения указывайте в своих полях.
 
+Если `GetTrackerInfo.assessments.atlm.observationUnits` включает STEP, проверьте `plan.observationUnit`. Для PLAN выполните процедуру один раз для planId. Для STEP повторите её по каждому stepId с его собственными требованиями и сохраните одну исходную v4 на этап. Готовность всех этапов проверяется в GetSavedEstimate.
+
 ## Подготовить и сохранить оценку
 
-1. Найдите или создайте план `PLANNED`. Прочитайте `GetTrackerInfo.assessments.atlm`. До анализа вызовите `GetTaskAssessment` с одним `planId` и сохраните `currentRequirementsDigest`. Изучите требования, код и проверки. [Работа с планом](../track-plan/SKILL.md)
+1. Найдите или создайте план `PLANNED`. Прочитайте `GetTrackerInfo.assessments.atlm`. До анализа вызовите `GetTaskAssessment` с `planId` и указанным для STEP `stepId` и сохраните `currentRequirementsDigest`. Изучите требования, код и проверки. [Работа с планом](../track-plan/SKILL.md)
 2. Заполните все поля `context.agentTask` версии `agent-task-v4` по сведениям до запуска. Сверьте схему `GetTrackerInfo.assessments.atlm.agentTaskSchema` или вход `EstimatePlanTime`. Укажите известные модель и уровень рассуждения. В `execution.plannedParallelAgents` запишите плановое число одновременно работающих агентов на пике, включая основного. Укажите источники в `evidence`. Для допустимых неизвестных заполните `unknownReasons`. [Признаки и обоснования](references/features.md)
 3. Сверьте ветки плана и критерии приёмки с операциями на каждой системной границе. Для каждого отдельно проверяемого поведения укажите эффект, источник и сценарий, который проверяет его результат. Отдельное чтение после сохранения даёт `READ` в дополнение к `WRITE`.
 4. Вызовите `SaveTaskAssessment` для всего плана. Передайте сохранённый digest как `expectedRequirementsDigest` и `predictionRequest:{method:"ATLM",methodVersion:1}`. Для новой серии используйте новый `assessmentId` и `expectedVersion:0`. Для ревизии используйте тот же `assessmentId`, текущий номер ревизии в `expectedVersion` и `payload.reason`. Счётчики вычисляет сервер. [Запрос сохранения](references/examples.md#запрос-сохранения-оценки)

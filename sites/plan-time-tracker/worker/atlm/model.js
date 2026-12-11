@@ -2056,8 +2056,8 @@ function encodeAtlmV4Features(features, manifest) {
     : atlmUnavailable('INVALID_FEATURES');
 }
 
-async function fitAtlmV4Regression(rows, engine, { ridgeLambda = ATLM_DEFAULT_RIDGE_LAMBDA } = {}) {
-  if (!Array.isArray(rows) || !['OLS', 'RIDGE'].includes(engine))
+async function fitAtlmV4Regression(rows, engine, { ridgeLambda = ATLM_DEFAULT_RIDGE_LAMBDA, workLimit = ATLM_FIT_WORK_LIMIT, metric = 'PLAN_ACTIVE' } = {}) {
+  if (!Array.isArray(rows) || !['OLS', 'RIDGE'].includes(engine) || !['PLAN_ACTIVE','STEP_ACTIVE'].includes(metric))
     return atlmUnavailable('INVALID_DATASET');
   if (engine === 'RIDGE' && !isAtlmRidgeLambda(ridgeLambda))
     return atlmUnavailable('INVALID_RIDGE_LAMBDA');
@@ -2092,12 +2092,12 @@ async function fitAtlmV4Regression(rows, engine, { ridgeLambda = ATLM_DEFAULT_RI
   if (preprocessor.status !== 'AVAILABLE') return preprocessor;
   const plannedP = preprocessor.manifest.columns.length + 1,
     work = n * plannedP * plannedP + plannedP * plannedP * plannedP;
-  if (work > ATLM_FIT_WORK_LIMIT)
+  if (work > workLimit)
     return atlmUnavailable('MODEL_RESOURCE_LIMIT', {
       sampleCount: n,
       p: plannedP,
       work,
-      limit: ATLM_FIT_WORK_LIMIT,
+      limit: workLimit,
     });
   const encoded = sorted.map((row) => encodeAtlmV4Features(row.features, preprocessor.manifest));
   if (encoded.some((row) => row.status !== 'AVAILABLE')) return atlmUnavailable('INVALID_FEATURES');
@@ -2129,7 +2129,7 @@ async function fitAtlmV4Regression(rows, engine, { ridgeLambda = ATLM_DEFAULT_RI
     formatVersion: 3,
     kind: engine,
     featureSchemaVersion: 'agent-task-v4',
-    metric: 'PLAN_ACTIVE',
+    metric,
     n,
     p,
     rank: raw.rank,
@@ -2155,13 +2155,13 @@ function atlmV4DefaultFeatures() {
   );
 }
 
-function atlmV4RegressionArtifactValid(artifact) {
+function atlmV4RegressionArtifactValid(artifact, metric = 'PLAN_ACTIVE') {
   if (
     !isPlainRecord(artifact) ||
     artifact.formatVersion !== 3 ||
     !['OLS', 'RIDGE'].includes(artifact.kind) ||
     artifact.featureSchemaVersion !== 'agent-task-v4' ||
-    artifact.metric !== 'PLAN_ACTIVE' ||
+    artifact.metric !== metric ||
     artifact.targetTransform !== 'log1p-minutes-v1' ||
     !Number.isSafeInteger(artifact.n) ||
     artifact.n < 1 ||
@@ -2185,8 +2185,8 @@ function atlmV4RegressionArtifactValid(artifact) {
   return encoded.status === 'AVAILABLE' && encoded.row.length === artifact.p;
 }
 
-function predictAtlmV4Regression(artifact, features) {
-  if (!atlmV4RegressionArtifactValid(artifact)) return atlmUnavailable('INVALID_ARTIFACT');
+function predictAtlmV4Regression(artifact, features, metric = 'PLAN_ACTIVE') {
+  if (!atlmV4RegressionArtifactValid(artifact, metric)) return atlmUnavailable('INVALID_ARTIFACT');
   const encoded = encodeAtlmV4Features(features, artifact.preprocessor);
   if (encoded.status !== 'AVAILABLE') return encoded;
   if (encoded.row.length !== artifact.p) return atlmUnavailable('INVALID_ARTIFACT');
@@ -2318,13 +2318,13 @@ function atlmStudentT90(degreesOfFreedom) {
   return (low + high) / 2;
 }
 
-function atlmBayesArtifactValid(artifact) {
+function atlmBayesArtifactValid(artifact, metric = 'PLAN_ACTIVE') {
   if (
     !isPlainRecord(artifact) ||
     artifact.formatVersion !== 3 ||
     artifact.kind !== 'BAYESIAN' ||
     artifact.featureSchemaVersion !== 'agent-task-v4' ||
-    artifact.metric !== 'PLAN_ACTIVE' ||
+    artifact.metric !== metric ||
     artifact.priorVersion !== 1 ||
     artifact.targetTransform !== 'log1p-minutes-v1' ||
     !Number.isSafeInteger(artifact.n) ||
@@ -2372,7 +2372,8 @@ function atlmBayesArtifactValid(artifact) {
   return encoded.status === 'AVAILABLE' && encoded.row.length === artifact.p;
 }
 
-async function fitAtlmBayesian(rows) {
+async function fitAtlmBayesian(rows, { workLimit = ATLM_FIT_WORK_LIMIT, metric = 'PLAN_ACTIVE' } = {}) {
+  if (!['PLAN_ACTIVE','STEP_ACTIVE'].includes(metric)) return atlmUnavailable('INVALID_DATASET');
   const problem = atlmDatasetProblem(rows);
   if (problem) return problem;
   if (!rows.length) return atlmUnavailable('INSUFFICIENT_DATA');
@@ -2385,12 +2386,12 @@ async function fitAtlmBayesian(rows) {
   if (fitted.status !== 'AVAILABLE') return fitted;
   const plannedP = fitted.manifest.columns.length + 1,
     work = sorted.length * plannedP * plannedP + plannedP * plannedP * plannedP;
-  if (work > ATLM_FIT_WORK_LIMIT)
+  if (work > workLimit)
     return atlmUnavailable('MODEL_RESOURCE_LIMIT', {
       sampleCount: sorted.length,
       p: plannedP,
       work,
-      limit: ATLM_FIT_WORK_LIMIT,
+      limit: workLimit,
     });
   const encoded = sorted.map((row) => encodeAtlmV4Features(row.features, fitted.manifest));
   if (encoded.some((row) => row.status !== 'AVAILABLE')) return atlmUnavailable('INVALID_FEATURES');
@@ -2434,7 +2435,7 @@ async function fitAtlmBayesian(rows) {
     formatVersion: 3,
     kind: 'BAYESIAN',
     featureSchemaVersion: 'agent-task-v4',
-    metric: 'PLAN_ACTIVE',
+    metric,
     n,
     p,
     rank,
@@ -2448,9 +2449,9 @@ async function fitAtlmBayesian(rows) {
   return { status: 'AVAILABLE', artifact };
 }
 
-function predictAtlmBayesian(artifact, features) {
+function predictAtlmBayesian(artifact, features, metric = 'PLAN_ACTIVE') {
   if (
-    !atlmBayesArtifactValid(artifact) ||
+    !atlmBayesArtifactValid(artifact, metric) ||
     artifact.priorVersion !== 1 ||
     artifact.targetTransform !== 'log1p-minutes-v1'
   )
@@ -3189,6 +3190,8 @@ export {
   METHOD_FORECAST_NOT_RECORDED,
   V4_TASK_MAX_BYTES,
   atlmArtifactValid,
+  atlmV4RegressionArtifactValid,
+  atlmBayesArtifactValid,
   atlmFitCandidates,
   atlmFitDiagnostic,
   atlmEngineFitStatuses,

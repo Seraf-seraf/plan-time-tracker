@@ -1,4 +1,4 @@
-const TRACKER_VERSION = '0.13.0';
+const TRACKER_VERSION = '0.14.0';
 
 const BODY_LIMIT = 128 * 1024;
 
@@ -489,6 +489,7 @@ function resultFromReceipt(row, replayed) {
 
 function mapDbError(error) {
   const message = String(error?.message || '');
+  if (message.includes('ASSESSMENT_CONTEXT_CHANGED')) return appError('ASSESSMENT_CONTEXT_CHANGED',messageFor('ASSESSMENT_CONTEXT_CHANGED'),409);
   if (message.includes('ATLM_CLIENT_RETIRED'))
     return appError('ATLM_CLIENT_RETIRED', messageFor('ATLM_CLIENT_RETIRED'), 409);
   if (message.includes('ASSESSMENT_SCHEMA_RETIRED'))

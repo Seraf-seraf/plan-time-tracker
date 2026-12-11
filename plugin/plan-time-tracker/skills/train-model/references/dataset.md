@@ -77,3 +77,7 @@ const rows = [
 ```
 
 В примере подставьте реальные ID строк, проверенные `agentTask` и `fieldEvidence`. Для пропуска укажите настоящее сообщение пользователя и соответствующий ему `planId`. Укажите конкретные записи, которыми подтвердили время. [Пример схемы признаков](../../assess-task/references/examples.md#пример-исходных-признаков).
+
+## Датасет STEP
+
+Адресуйте снимок через stepSnapshotId. Передайте schemaVersion 2 и contract atlm-step-annotations-v1, snapshotId, trainingPlanIds, holdoutPlanIds и rows через SaveDatasetRevision. Для исходных оценок этапов достаточно пустого массива rows. При восстановлении входов по исходному документу передайте planId, stepId, originalPlanDigest и agentTask. Сервер самостоятельно читает фактическое время этапа и помечает RETROSPECTIVE_PLANNED. Исключайте замеры с неполным учётом. Формат выгрузки — atlm-step-dataset-v1.

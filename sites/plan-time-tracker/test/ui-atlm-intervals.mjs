@@ -60,14 +60,14 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 page.setDefaultTimeout(10000);
 const errors = [], issuedRequests = [], paths = [];
 page.on('pageerror', error => errors.push(error.message));
-let analyticsFailure = false, cursorFailure = false, taskFailure = false, planFailure = false, planReads = 0;
+let analyticsFailure = false, cursorFailure = false, taskFailure = false, planFailure = false;
 const unavailable = route => route.fulfill({ status: 503, contentType: 'application/json',
   json: { error: { message: 'Fixture unavailable' } } });
 await page.route('**/*', async route => {
   const request = route.request(), url = new URL(request.url());
   assert.equal(url.origin, 'http://localhost');
   paths.push(url.pathname);
-  if (url.pathname === '/api/plans/' + target.planId && planFailure && ++planReads > 1) return unavailable(route);
+  if (url.pathname === '/api/plans/' + target.planId && planFailure) return unavailable(route);
   if (url.pathname === '/api/tracker/assessment' && taskFailure) return unavailable(route);
   if (url.pathname === '/api/tracker/model-revisions' && url.searchParams.get('view') === 'issued-history') {
     issuedRequests.push({ query: new URLSearchParams(url.search), method: request.method() });
@@ -97,8 +97,10 @@ try {
  await page.screenshot({path:resolve(dir,'features-mobile.png'),fullPage:true});await page.setViewportSize({width:1440,height:1000});
  taskFailure=true;await page.locator('[data-view="overview"]').click();await page.locator('[data-plan-id="'+target.planId+'"] .plan-open').first().click();await forecast.waitFor();await page.waitForFunction(()=>!document.querySelector('.atlm-plan-estimate')?.hasAttribute('aria-busy'));
  await forecast.getByText('Признаки',{exact:true}).click();assert.match(await forecast.innerText(),/Не удалось загрузить признаки/);assert.match(await forecast.innerText(),/Около/);
- taskFailure=false;await forecast.getByRole('button',{name:'Повторить загрузку признаков'}).click();await page.waitForFunction(()=>!document.querySelector('.atlm-plan-estimate')?.hasAttribute('aria-busy'));
- planFailure=true;planReads=0;await page.locator('[data-view="overview"]').click();await page.locator('[data-plan-id="'+target.planId+'"] .plan-open').first().click();await forecast.waitFor();await page.waitForFunction(()=>!document.querySelector('.atlm-plan-estimate')?.hasAttribute('aria-busy'));
+ // The feature retry re-reads both optional sources for the already open plan.
+ // Inject a failed fact read here so navigation and background requests cannot consume a call-count fault.
+ taskFailure=false;planFailure=true;await forecast.getByRole('button',{name:'Повторить загрузку признаков'}).click();
+ await page.waitForFunction(()=>!document.querySelector('.atlm-plan-estimate')?.hasAttribute('aria-busy'));
  assert.match(await forecast.innerText(),/Не удалось загрузить факт/);assert.match(await forecast.innerText(),/Около/);
  planFailure=false;await forecast.getByRole('button',{name:'Повторить загрузку факта'}).click();await page.waitForFunction(()=>!document.querySelector('.atlm-plan-estimate')?.hasAttribute('aria-busy'));assert.match(await forecast.innerText(),/Факт:/);
 

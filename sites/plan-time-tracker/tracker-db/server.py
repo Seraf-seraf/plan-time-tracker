@@ -6,6 +6,7 @@ import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from result_parts import CacheFull, PART_BYTES, ResultParts
+from release_migrations import migrate_release
 
 PARTS = ResultParts()
 TOKEN = os.environ["DB_TOKEN"]
@@ -15,7 +16,7 @@ DATABASE = os.environ["DB_FILE"]
 MAX_BODY_BYTES = 64 * 1024 * 1024
 BUSY_TIMEOUT_SECONDS = 5
 SAFE_ERRORS = ("ATLM_CLIENT_RETIRED", "ASSESSMENT_SCHEMA_RETIRED",
-               "WORK_INTERVAL_OVERLAP", "CHECK constraint failed")
+               "WORK_INTERVAL_OVERLAP", "ASSESSMENT_CONTEXT_CHANGED", "ASSESSMENT_REQUIRED", "CHECK constraint failed")
 ALLOWED = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_INSERT,
            sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE, sqlite3.SQLITE_RECURSIVE,
            sqlite3.SQLITE_FUNCTION}
@@ -116,8 +117,16 @@ class Server(ThreadingHTTPServer):
         PARTS.expire()
 
 
-if __name__ == "__main__":
+def serve():
+    result = migrate_release(DATABASE)
+    print("tracker SQLite schema", result["schema"], "applied", len(result["applied"]), flush=True)
     connection = sqlite3.connect(DATABASE)
     connection.execute("PRAGMA journal_mode=WAL")
     connection.close()
-    Server(("127.0.0.1", int(os.environ.get("DB_PORT", "18643"))), Handler).serve_forever()
+    with Server(("127.0.0.1", int(os.environ.get("DB_PORT", "18643"))), Handler) as httpd:
+        print("tracker SQLite ready on port", httpd.server_port, flush=True)
+        httpd.serve_forever()
+
+
+if __name__ == "__main__":
+    serve()

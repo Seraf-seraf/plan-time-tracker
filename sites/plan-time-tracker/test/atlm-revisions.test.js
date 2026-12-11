@@ -1161,3 +1161,100 @@ test('v4 status exclusions cannot create a false user skip that survives later c
   const { value: reviewed } = await download(c, DATASET, { datasetRevisionId: allowed.saved.datasetRevisionId });
   assert.deepEqual(readAtlmTeacherDataset(reviewed).trainingRows.map((row) => row.planId), [unfinished.planId]);
 });
+
+test('STEP revisions retain zero, the group split, original scope and immutable transfer bytes', async (t) => {
+  const c = setup(t);
+  const a = await completed(c, 0), b = await completed(c, 45000);
+  const { stepSnapshotId: snapshotId } = await tool(c, SNAPSHOT, snapshotArgs());
+  const snapshot = await download(c, SNAPSHOT, { mode: 'read', snapshotId });
+  const doc = { schemaVersion: 2, contract: 'atlm-step-annotations-v1', snapshotId,
+    trainingPlanIds: [a.planId], holdoutPlanIds: [b.planId],
+    rows: snapshot.value.rows.map(({ planId, stepId, originalPlanDigest }) => ({
+      planId, stepId, originalPlanDigest, agentTask: taskV4(),
+    })) };
+  const bad = await upload(c, SAVE_DATASET, { snapshotId }, { ...doc, holdoutPlanIds: [a.planId] });
+  refused(await commit(c, SAVE_DATASET, bad), 'INVALID_TEACHER_DATASET');
+  const { args, saved } = await save(c, doc);
+  const datasetRevisionId = saved.datasetRevisionId;
+  assert.equal(accepted(await commit(c, SAVE_DATASET, args)).datasetRevisionId, datasetRevisionId);
+  assert.equal((await tool(c,DATASET,{view:'list',snapshotId})).revisions[0].datasetRevisionId,datasetRevisionId);
+  const file = await download(c, DATASET, { datasetRevisionId });
+  assert.equal(saved.datasetDigest, file.file.sha256);
+  assert.deepEqual(file.value.rows.map(r => [r.actualMs, r.assignment, r.featureOrigin]),
+    [[0,'TRAIN','RETROSPECTIVE_PLANNED'],[45000,'HOLDOUT','RETROSPECTIVE_PLANNED']]);
+  assert(file.value.rows.every(r => r.eligibility === 'ELIGIBLE' && r.annotationRecordedAt >= r.capturedAt));
+  const first = await tool(c, DATASET, {datasetRevisionId,view:'rows',limit:1});
+  const second = await tool(c, DATASET, {datasetRevisionId,view:'rows',limit:1,cursor:first.nextCursor});
+  assert.equal(first.rows[0].stepId,a.step.stepId);
+  assert.equal(second.rows[0].stepId,b.step.stepId);
+  assert.equal(second.nextCursor,null);
+  await expectError(c, DATASET, {datasetRevisionId,view:'summary'},'DATASET_REVISION_NOT_FOUND',OTHER);
+  assert.throws(() => c.db.sqlite.prepare('UPDATE atlm_step_dataset_rows SET ordinal=42 WHERE owner_id=?').run(OWNER),/IMMUTABLE/);
+});
+
+test('STEP model registration validates all sources, has independent activation and replays rollback', async (t) => {
+  const {trainStepModel,evaluateStepModel,STEP_RECIPE,predictStep} = await import('../worker/atlm/step-model.js');
+  const {assessForStart} = await import('./fixtures/tracker-db.mjs');
+  const c=setup(t), planId=crypto.randomUUID();
+  await ok(c,'CreatePlan',{planId,title:'Two measured stages',planText:'# Study\n\n## Этап 1. First\nFirst action\n\n## Этап 2. Second\nSecond action',planCreatedAt:{precision:'dateOnly',on:'2026-10-01',timeZone:'UTC'}});
+  await assessForStart(c,planId);
+  await ok(c,'StartPlan',{planId},0);
+  for(const {step_id:stepId} of c.db.sqlite.prepare('SELECT step_id FROM plan_steps ORDER BY ordinal').all()){
+    await ok(c,'SetStepStatus',{stepId,status:'RUNNING'},1);c.advance(50000);
+    await ok(c,'SetStepStatus',{stepId,status:'DONE'},2);
+  }
+  await ok(c,'FinishPlan',{planId},1);
+  const {stepSnapshotId:snapshotId}=await tool(c,SNAPSHOT,snapshotArgs());
+  const snap=(await download(c,SNAPSHOT,{mode:'read',snapshotId})).value;
+  const {saved}=await save(c,{schemaVersion:2,contract:'atlm-step-annotations-v1',snapshotId,rows:snap.rows.map(r=>
+    ({planId,stepId:r.stepId,originalPlanDigest:r.originalPlanDigest,agentTask:taskV4()}))});
+  const datasetRevisionId=saved.datasetRevisionId,d=(await download(c,DATASET,{datasetRevisionId})).value;
+  const artifact=await trainStepModel(d,saved.datasetDigest),evaluation=await evaluateStepModel(d,artifact);
+  assert.deepEqual(artifact,await trainStepModel(d,saved.datasetDigest));
+  assert.deepEqual([artifact.stepCount,artifact.planCount],[2,1]);
+  assert.equal(artifact.engines.RIDGE.artifact.metric,'STEP_ACTIVE');
+  const {predictAtlmV4Regression}=await import('../worker/atlm/model.js');
+  assert.equal(predictAtlmV4Regression(artifact.engines.RIDGE.artifact,d.rows[0].features).reason,'INVALID_ARTIFACT');
+  const bundle={schemaVersion:1,contract:'atlm-step-model-bundle-v1',datasetRevisionId,datasetDigest:saved.datasetDigest,artifact,evaluation,
+    provenance:{recipeId:STEP_RECIPE,sources:artifact.sources,stepCount:2,planCount:1}};
+  const bad=structuredClone(bundle);bad.artifact.sources.pop();
+  refused(await commit(c,REGISTER,await upload(c,REGISTER,{datasetRevisionId},bad)),'INVALID_ARTIFACT');
+  const register=async()=>accepted(await commit(c,REGISTER,await upload(c,REGISTER,{datasetRevisionId},bundle))).modelRevisionId;
+  const a=await register(),b=await register();
+  assert.equal((await tool(c,MODELS,{view:'detail',modelRevisionId:a})).activeModelRevisionId,null);
+  const activate=(id,previous,version)=>({commandId:crypto.randomUUID(),modelRevisionId:id,expectedActiveModelRevisionId:previous,
+    expectedActivationVersion:version,reason:'Проверка переключения STEP'});
+  await tool(c,ACTIVATE,activate(a,null,0));await tool(c,ACTIVATE,activate(b,a,1));
+  await expectError(c,ACTIVATE,activate(a,b,1),'MODEL_ACTIVATION_CONFLICT');
+  const back=activate(a,b,2);
+  assert.equal((await tool(c,ACTIVATE,back)).activationVersion,3);
+  assert.equal((await tool(c,ACTIVATE,back)).replayed,true);
+  const exported=await download(c,MODELS,{modelRevisionId:a,fileKind:'ARTIFACT'});
+  assert.equal(predictStep(exported.value,d.rows[0].features).pointMs,50000);
+  assert.equal((await tool(c,MODELS,{view:'list',observationUnit:'STEP'})).models.length,2);
+  assert.equal(c.db.sqlite.prepare('SELECT count(*) n FROM estimation_active_revisions').get().n,0);
+  const target=crypto.randomUUID();
+  await ok(c,'CreatePlan',{planId:target,title:'Shadow forecast',observationUnit:'STEP',schedule:{mode:'SEQUENTIAL'},
+    planText:'# Forecast\n\n## Этап 1. First\nAction',planCreatedAt:{precision:'dateOnly',on:'2026-10-01',timeZone:'UTC'}});
+  const stepId=c.db.sqlite.prepare('SELECT step_id FROM plan_steps WHERE plan_id=?').get(target).step_id;
+  const {currentRequirementsDigest}=await tool(c,'GetTaskAssessment',{planId:target,stepId,schemaVersion:undefined});
+  const {atlmAssessment}=await import('./fixtures/tracker-db.mjs');
+  const input=await atlmAssessment(c,target,taskV4(),{stepId,expectedRequirementsDigest:currentRequirementsDigest,predictionRequest:{method:'ATLM',methodVersion:1}});
+  await ok(c,'RecordAssessment',input,0);await ok(c,'StartPlan',{planId:target},0);
+  await ok(c,'SetStepStatus',{stepId,status:'RUNNING'},1);c.advance(15000);
+  const estimate=async()=>(await mcp(c,'GetSavedEstimate',{planId:target})).value.result.structuredContent;
+  assert.equal((await estimate()).remaining.pointMs,35000);
+  await ok(c,'SetStepStatus',{stepId,status:'BLOCKED'},2);c.advance(60000);
+  assert.equal((await estimate()).remaining.pointMs,35000);
+  await ok(c,'SetStepStatus',{stepId,status:'DONE'},3);
+  assert.equal((await estimate()).remaining.pointMs,0);
+  await ok(c,'SetStepStatus',{stepId,status:'RUNNING'},4);c.advance(40000);
+  await tool(c,ACTIVATE,activate(b,a,3));
+  const result=await estimate();
+  assert.equal(result.modelRevisionId,a);assert.equal(result.serverEstimation.pointMs,50000);
+  assert.equal(result.remaining.steps[0].exhausted,true);
+  await ok(c,'DeletePlan',{planId},2);
+  await expectError(c,ACTIVATE,activate(a,b,4),'MODEL_SOURCES_CHANGED');
+  assert.equal((await estimate()).modelRevisionId,a);
+
+});

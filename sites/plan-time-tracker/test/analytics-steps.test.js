@@ -24,6 +24,18 @@ test('recorded stage windows exclude plan pauses, preserve parallel time, repeat
     await set(c, zero, 'RUNNING', 1);await set(c, zero, 'DONE', 2);
     const before = rows(c), report = await call(c, path());
     assert.equal(report.status, 200);assert.deepEqual(report.value.steps.map(s => s.activeMs), [120000, 50000, 0, null]);
+    const ids = c.db.sqlite.prepare('SELECT step_id FROM plan_steps WHERE plan_id=? ORDER BY ordinal').all(PLAN);
+    const targets = ids.map(s => ({planId:PLAN,stepId:s.step_id}));
+    const readHistory = async asOf => (await call(c,'/api/tracker/estimation-history',{...period,targets,asOf})).value;
+    const history = await readHistory(c.now());
+    assert.deepEqual(history.facts.map(f=>f.stepActiveMs),[120000,50000,0,null]);
+    assert.deepEqual(history.facts.map(f=>f.firstMeasuredAt),report.value.steps.map(s=>s.firstMeasuredAt));
+    assert.deepEqual(history.facts.map(f=>f.measurementQuality),['COMPLETE','COMPLETE','COMPLETE','UNMEASURED']);
+    assert.deepEqual(history.facts.map(f=>f.planActiveMs),[120000,120000,120000,120000]);
+    assert.equal(history.totalActiveMs,120000);
+    const early=await readHistory(start+1);
+    assert.deepEqual(early.facts.map(f=>f.stepActiveMs),[1,null,null,null]);
+    assert.equal(early.facts[0].measurementQuality,'PARTIAL');
     assert.deepEqual(rows(c), before, 'chart reads must not write');
     assert.deepEqual((await call(c, path(PLAN, { ...period, asOf: start + 1 }))).value.steps.map(s => s.activeMs), [1, null, null, null]);
     assert.deepEqual((await call(c, path(PLAN, { ...period, from: '2027-12-31' }))).value.steps.map(s => s.activeMs), [0, 0, 0, null]);
@@ -88,6 +100,7 @@ test('upgrading a populated current-state database preserves data without invent
     assert.equal((await call(c, path())).value.steps[0].activeMs, null);
     await set(c, step, 'RUNNING', 2);c.advance(100);await set(c, step, 'DONE', 3);
     assert.equal((await call(c, path())).value.steps[0].activeMs, 100);
+    assert.equal((await call(c, path())).value.steps[0].measurementQuality, 'PARTIAL');
     assert.deepEqual(c.db.sqlite.prepare('PRAGMA foreign_key_check').all(), []);
   } finally { c.close(); }
 });

@@ -1,3 +1,6 @@
+import {requireStepSchema,stepSchemaReady} from './step-scope.js';
+import {STEP_RECIPE, validateStepModel, stepServingState} from './step-model.js';
+import {listStepDatasets,allStepRows,freezeStepSources,isStepRevision,prepareStepDataset,readStepEntity,stepEntity,stepIdFor} from './step-dataset.js';
 import {
   appError, canonical, dbAll, dbFirst, ensureOwner, hashCommandInput, isPlainRecord,
   isSnapshotDigest, messageFor, parseColumn,
@@ -99,7 +102,7 @@ const REVISION_BRANCHES = Object.freeze({
   GetDatasetRevision: readBranches('datasetRevisionId', ['summary', 'rows', 'download', 'filePart', 'list'], { snapshotId: id }),
   RegisterModelRevision: uploadBranches({ datasetRevisionId: id }),
   ListModelRevisions: [
-    ...['list', 'activations'].map((view) => branch({ view: enumString(view), ...page }, ['cursor', 'limit'])),
+    ...['list', 'activations'].map((view) => branch({ view: enumString(view), observationUnit:enumString('PLAN','STEP'), ...page }, ['observationUnit','cursor', 'limit'])),
     branch({ view: enumString('detail'), modelRevisionId: id }),
     ...['download', 'filePart'].map((view) => branch({
       view: enumString(view), modelRevisionId: id, fileKind: enumString('ARTIFACT', 'BUNDLE'),
@@ -324,7 +327,8 @@ async function createSnapshot(db, ownerId, args, nowMs, clock) {
   if (pending.pendingCount) throw sourcesPending(pending, clock?.() ?? nowMs);
   const capturedAt = clock?.() ?? nowMs;
   const snapshotId = context.commandId;
-  const value = { snapshotId };
+  const includeSteps=await stepSchemaReady(db);
+  const value = { snapshotId, ...(includeSteps?{stepSnapshotId:stepIdFor(snapshotId)}:{}) };
   const sql = [
     'WITH sources AS (' + SOURCE_SELECTION + '), boundary AS (',
     ' SELECT count(*) AS total,coalesce(sum(eligibility=\'ELIGIBLE\' AND failed=0),0) AS eligible,',
@@ -376,6 +380,7 @@ async function createSnapshot(db, ownerId, args, nowMs, clock) {
     reserveCommand(context, SOURCES_SETTLED, [ownerId]),
     db.prepare(sql).bind(ownerId, ownerId, snapshotId, capturedAt, ownerId, ATLM_FEATURE_VERSION, ...pendingArgs(context)),
     db.prepare(rows).bind(ownerId, snapshotId, ...pendingArgs(context)),
+    ...(includeSteps?freezeStepSources(db,ownerId,snapshotId,capturedAt,{sql:'EXISTS('+PENDING_COMMAND_SQL+')',args:pendingArgs(context)}):[]),
     finalizeCommand(context, value),
   ]);
   if (!result) throw sourcesPending(await readAtlmSampleRefreshStatus(db, ownerId, capturedAt), capturedAt);
@@ -787,6 +792,30 @@ async function saveDataset(context, selector, { snapshot, parent }, text) {
     header, rowStatement, finalizeCommand(context, value, 'OK', exists, [ownerId, commandId]),
   ]);
   if (!result) throw error('UPLOAD_EXPIRED', 409, { commandId });
+  return result;
+}
+
+async function saveStepDataset(context,selector,snapshot,text) {
+  const {db,ownerId,args,nowMs}=context;
+  const {header,rows,digest}=await prepareStepDataset(db,ownerId,snapshot,args,parseDocument(text,'INVALID_TEACHER_DATASET'),nowMs);
+  const id=header.datasetRevisionId, pending=pendingArgs(context);
+  const guarded='EXISTS('+PENDING_COMMAND_SQL+')';
+  const insert=db.prepare(`INSERT INTO atlm_step_datasets(owner_id,id,snapshot_id,parent_id,created_at,digest,header_json)
+    SELECT ?,?,?,?,?,?,? WHERE ${guarded} AND ${ATLM_UPLOAD_READY_SQL}`)
+    .bind(ownerId,id,snapshot.id,header.parentDatasetRevisionId,nowMs,digest,JSON.stringify(header),...pending,...atlmUploadReadyArgs(ownerId,selector,nowMs));
+  const saved=`EXISTS(SELECT 1 FROM atlm_step_datasets WHERE owner_id=? AND id=?)`;
+  const statements=[insert];
+  for(let offset=0;offset<rows.length;offset+=16){
+    statements.push(db.prepare(`INSERT INTO atlm_step_dataset_rows(owner_id,dataset_id,snapshot_id,ordinal,plan_id,step_id,record_json)
+      SELECT ?,?,?,?+x.key,json_extract(x.value,'$.planId'),json_extract(x.value,'$.stepId'),x.value
+      FROM json_each(?) x WHERE ${guarded} AND ${saved}`)
+      .bind(ownerId,id,snapshot.id,offset,JSON.stringify(rows.slice(offset,offset+16)),...pending,ownerId,id));
+  }
+  const value={state:'SAVED',datasetRevisionId:id,snapshotId:snapshot.id,datasetDigest:digest,observationUnit:'STEP',
+    counts:{total:rows.length,eligible:rows.filter(r=>r.eligibility==='ELIGIBLE').length,plans:new Set(rows.map(r=>r.planId)).size}};
+  const result=await commitResult(context,[...statements,readyAtlmUploadStatement(db,ownerId,selector,nowMs),
+    finalizeCommand(context,value,'OK',saved,[ownerId,id])]);
+  if(!result)throw error('UPLOAD_NOT_READY',409,{commandId:context.commandId});
   return result;
 }
 
@@ -1214,12 +1243,104 @@ async function readModelFile(db, ownerId, args, nowMs) {
     ...(await materializeAtlmRevisionFile(db, ownerId, { ...selector, readChunk }, nowMs)) };
 }
 
+async function registerStepModel(context,selector,dataset,text) {
+  const {db,ownerId,nowMs,commandId}=context;
+  const bundle=parseDocument(text,'INVALID_ARTIFACT');
+  const header=JSON.parse(dataset.header_json);
+  if(bundle.contract!=='atlm-step-model-bundle-v1' || bundle.datasetDigest!==dataset.digest
+    || bundle.datasetRevisionId!==dataset.id || bundle.provenance?.recipeId!==STEP_RECIPE
+    || bundle.evaluation?.observationUnit!=='STEP')throw invalidArtifact('STEP_BUNDLE_MISMATCH');
+  const rows=await allStepRows(db,ownerId,dataset.id,'DATASET',dataset);
+  await validateStepModel(bundle.artifact,{...header,rows},dataset.digest);
+  if(canonical(bundle.provenance.sources)!==canonical(bundle.artifact.sources)
+    || bundle.provenance.stepCount!==bundle.artifact.stepCount || bundle.provenance.planCount!==bundle.artifact.planCount)
+    throw invalidArtifact('STEP_SOURCE_ROSTER_MISMATCH');
+  const id=stepIdFor(commandId);
+  const exists='EXISTS(SELECT 1 FROM atlm_step_models WHERE owner_id=? AND id=?)';
+  const insert=db.prepare(`INSERT INTO atlm_step_models(owner_id,id,revision,dataset_id,created_at,artifact_json,bundle_json)
+    SELECT ?,?,coalesce((SELECT max(revision) FROM atlm_step_models WHERE owner_id=?),0)+1,?,?,?,?
+    WHERE EXISTS(${PENDING_COMMAND_SQL}) AND ${ATLM_UPLOAD_READY_SQL}`)
+    .bind(ownerId,id,ownerId,dataset.id,nowMs,JSON.stringify(bundle.artifact),text,...pendingArgs(context),...atlmUploadReadyArgs(ownerId,selector,nowMs));
+  const result={state:'REGISTERED',observationUnit:'STEP',modelRevisionId:id,datasetRevisionId:dataset.id,
+    stepCount:bundle.artifact.stepCount,planCount:bundle.artifact.planCount,pointEngine:'RIDGE'};
+  const sourceIndex=db.prepare(`INSERT INTO atlm_step_model_sources(owner_id,model_id,plan_id,step_id,source_generation)
+    SELECT ?,?,json_extract(value,'$.planId'),json_extract(value,'$.stepId'),json_extract(value,'$.sourceGeneration')
+    FROM json_each(?) WHERE EXISTS(${PENDING_COMMAND_SQL}) AND ${exists}`)
+    .bind(ownerId,id,JSON.stringify(bundle.artifact.sources),...pendingArgs(context),ownerId,id);
+  const saved=await commitResult(context,[insert,sourceIndex,readyAtlmUploadStatement(db,ownerId,selector,nowMs),
+    finalizeCommand(context,result,'OK',exists,[ownerId,id])]);
+  if(!saved)throw error('UPLOAD_NOT_READY',409,{commandId});
+  return saved;
+}
+
+async function readStepModel(db,ownerId,args,nowMs) {
+  if(['list','activations'].includes(args.view)){
+    const activations=args.view==='activations', table=activations?'atlm_step_activations':'atlm_step_models';
+    const column=activations?'version':'revision',limit=args.limit??25;
+    const after=args.cursor===undefined?Number.MAX_SAFE_INTEGER:Number(args.cursor);
+    if(!Number.isSafeInteger(after)||after<=0)throw error('VALIDATION_ERROR',400,{field:'cursor'});
+    const fields=activations?'version,model_id AS modelRevisionId,previous_id AS previousModelRevisionId,activated_at,reason':
+      "revision,id AS modelRevisionId,dataset_id AS datasetRevisionId,created_at,json_extract(artifact_json,'$.stepCount') AS stepCount,json_extract(artifact_json,'$.planCount') AS planCount";
+    const records=await dbAll(db,`SELECT ${fields} FROM ${table} WHERE owner_id=? AND ${column}<? ORDER BY ${column} DESC LIMIT ?`,ownerId,after,limit+1);
+    const list=records.slice(0,limit);
+    const active=await dbFirst(db,'SELECT model_id,version FROM atlm_step_activations WHERE owner_id=? ORDER BY version DESC LIMIT 1',ownerId);
+    return {observationUnit:'STEP',activeModelRevisionId:active?.model_id??null,activationVersion:active?.version??0,[activations?'activations':'models']:list,nextCursor:records.length>limit?String(list.at(-1)[column]):null};
+  }
+  const id=args.modelRevisionId;
+  const row=await dbFirst(db,'SELECT * FROM atlm_step_models WHERE owner_id=? AND id=?',ownerId,id);
+  if(!row)throw error('MODEL_REVISION_NOT_FOUND',404,{modelRevisionId:id});
+  if(args.view==='detail'){
+    const a=JSON.parse(row.artifact_json), b=JSON.parse(row.bundle_json);
+    const active=await stepServingState(db,ownerId);
+    return {modelRevisionId:id,revision:row.revision,datasetRevisionId:row.dataset_id,observationUnit:'STEP',metric:a.metric,
+      pointEngine:a.pointEngine,stepCount:a.stepCount,planCount:a.planCount,evaluation:b.evaluation,activeModelRevisionId:active.id,
+      activationVersion:active.version,datasetDigest:a.datasetDigest};
+  }
+  const fileKind=args.fileKind??'BUNDLE',selector={storageId:id,fileKind};
+  if(args.view==='filePart')return readAtlmRevisionFilePart(db,ownerId,{...selector,partIndex:args.partIndex});
+  const data=fileKind==='BUNDLE'?row.bundle_json:row.artifact_json;
+  return {modelRevisionId:id,fileKind,...await materializeAtlmRevisionFile(db,ownerId,
+    {...selector,readChunk:i=>i===0?data:null},nowMs)};
+}
+
+async function activateStepModel(context) {
+  const replay=finishedResult(await commandReceipt(context));
+  if(replay)return replay;
+  const {db,ownerId,args,nowMs}=context;
+  const {modelRevisionId:id,expectedActiveModelRevisionId:prior,expectedActivationVersion:version,reason}=args;
+  if(!reason || !await dbFirst(db,'SELECT id FROM atlm_step_models WHERE owner_id=? AND id=?',ownerId,id))
+    throw error('MODEL_REVISION_NOT_FOUND',404,{modelRevisionId:id});
+  const health="EXISTS(SELECT 1 FROM atlm_step_model_health WHERE owner_id=? AND id=? AND valid=1)";
+  const isValid=await dbFirst(db,'SELECT valid FROM atlm_step_model_health WHERE owner_id=? AND id=?',ownerId,id);
+  if(!isValid?.valid)throw error('MODEL_SOURCES_CHANGED',409,{modelRevisionId:id});
+  const guard=`coalesce((SELECT max(version) FROM atlm_step_activations WHERE owner_id=?),0)=?
+    AND (SELECT model_id FROM atlm_step_activations WHERE owner_id=? ORDER BY version DESC LIMIT 1) IS ?`;
+  const parameters=[ownerId,version,ownerId,prior];
+  const unchanged=id===prior, next=unchanged?version:version+1;
+  const statements=[reserveCommand(context,guard+' AND '+health,[...parameters,ownerId,id])];
+  if(!unchanged)statements.push(db.prepare(`INSERT INTO atlm_step_activations(owner_id,version,model_id,previous_id,reason,activated_at)
+    SELECT ?,?,?,?,?,? WHERE EXISTS(${PENDING_COMMAND_SQL}) AND ${guard}`).bind(ownerId,next,id,prior,reason,nowMs,...pendingArgs(context),...parameters));
+  const result={observationUnit:'STEP',activeModelRevisionId:id,previousModelRevisionId:prior,activationVersion:next};
+  const saved=await commitResult(context,[...statements,finalizeCommand(context,result,'OK',guard,[ownerId,next,ownerId,id])]);
+  if(!saved)throw error('MODEL_ACTIVATION_CONFLICT',409,{modelRevisionId:id});
+  return saved;
+}
+
 async function executeAtlmRevisionTool(db, identity, name, args, nowMs, clock) {
   validateTool(name, args);
   const { ownerId } = identity;
+  if(args.observationUnit==='STEP' || [args.modelRevisionId,args.datasetRevisionId,args.snapshotId].some(isStepRevision))await requireStepSchema(db);
   const writes = (name === 'CreateTrainingSnapshot' && args.mode !== 'read')
     || ['SaveDatasetRevision', 'RegisterModelRevision', 'ActivateModelRevision'].includes(name);
   if (writes) await ensureOwner(db, identity, nowMs);
+  if (name==='CreateTrainingSnapshot' && args.mode==='read' && isStepRevision(args.snapshotId))
+    return readStepEntity(db,ownerId,args,'SNAPSHOT',nowMs);
+  if(name==='GetDatasetRevision' && args.view==='list' && isStepRevision(args.snapshotId)){
+    await stepEntity(db,ownerId,args.snapshotId,'SNAPSHOT');
+    return listStepDatasets(db,ownerId,args);
+  }
+  if (name==='GetDatasetRevision' && isStepRevision(args.datasetRevisionId))
+    return readStepEntity(db,ownerId,args,'DATASET',nowMs);
   if (name === 'CreateTrainingSnapshot') {
     if (args.mode === 'repair') return repairSnapshotSources(db, ownerId, args, nowMs);
     return args.mode === 'create'
@@ -1228,18 +1349,29 @@ async function executeAtlmRevisionTool(db, identity, name, args, nowMs, clock) {
   }
   if (name === 'GetDatasetRevision') return readRevisionEntity(db, ownerId, 'DATASET', args, nowMs);
   if (name === 'ListModelRevisions') {
+    if(args.observationUnit==='STEP' || isStepRevision(args.modelRevisionId))return readStepModel(db,ownerId,args,nowMs);
     return ['download', 'filePart'].includes(args.view)
       ? readModelFile(db, ownerId, args, nowMs)
-      : readAtlmModelRevisions(db, ownerId, args, nowMs);
+      : readAtlmModelRevisions(db, ownerId, Object.fromEntries(Object.entries(args).filter(([key])=>key!=='observationUnit')), nowMs);
   }
+  if (name === 'ActivateModelRevision' && isStepRevision(args.modelRevisionId))
+    return activateStepModel(await commandContext(db,ownerId,name,args,nowMs));
   if (name === 'ActivateModelRevision') return activateModel(db, ownerId, args, nowMs);
   const context = await commandContext(db, ownerId, name, args, nowMs);
+  if (name==='SaveDatasetRevision' && isStepRevision(args.snapshotId)) {
+    return uploadPhase(context,args,'ANNOTATIONS',async()=>{
+      if(args.parentDatasetRevisionId)await stepEntity(db,ownerId,args.parentDatasetRevisionId,'DATASET');
+      return stepEntity(db,ownerId,args.snapshotId,'SNAPSHOT');
+    },saveStepDataset);
+  }
   if (name === 'SaveDatasetRevision') {
     return uploadPhase(context, args, 'ANNOTATIONS', async () => ({
       snapshot: await readSnapshot(db, ownerId, args.snapshotId),
       parent: args.parentDatasetRevisionId == null ? null : await readDataset(db, ownerId, args.parentDatasetRevisionId),
     }), saveDataset);
   }
+  if(isStepRevision(args.datasetRevisionId))return uploadPhase(context,args,'BUNDLE',
+    ()=>stepEntity(db,ownerId,args.datasetRevisionId,'DATASET'),registerStepModel);
   return uploadPhase(context, args, 'BUNDLE', async () => {
     const dataset = await readDataset(db, ownerId, args.datasetRevisionId);
     if (dataset.origin === 'IMPORTED') throw invalidArtifact('HISTORICAL_PROVENANCE_INCOMPLETE');

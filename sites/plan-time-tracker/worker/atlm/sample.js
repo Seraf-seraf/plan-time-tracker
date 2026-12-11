@@ -341,6 +341,7 @@ const ATLM_TOOL_SCHEMAS = Object.freeze({
     required: ['planId', 'expectedRequirementsDigest', 'agentTask'],
     properties: {
       planId: { type: 'string', format: 'uuid' },
+      stepId: {type:'string',format:'uuid'},
       expectedRequirementsDigest: {
         type: 'string',
         minLength: 71,

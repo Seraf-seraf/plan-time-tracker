@@ -11,5 +11,7 @@ node "$project_root/scripts/font-data.mjs"
 # Sites consumes migration sidecars at this path before uploading the Worker.
 # Match @openai/sites-vite-plugin: preserve SQL and any existing Drizzle metadata.
 cp -R "$project_root/drizzle" "$dist_root/.openai/drizzle"
+mkdir -p "$dist_root/release"
+python3 "$project_root/scripts/package-db-release.py" "$dist_root/release/tracker-db.pyz"
 
 echo "Built $dist_root"
