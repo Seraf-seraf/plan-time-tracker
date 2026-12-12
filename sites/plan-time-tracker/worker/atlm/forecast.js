@@ -144,7 +144,7 @@ async function earlyForecast(db, ownerId, planId, prediction, nowMs) {
     : prediction;
 }
 
-async function calculateAtlmEstimate(db, ownerId, args, nowMs) {
+async function calculateAtlmEstimate(db, ownerId, args, nowMs, { manualRevision = false } = {}) {
   validateAssessmentValue(args, ATLM_TOOL_SCHEMAS.CalculateAtlmEstimate);
   if (!isSnapshotDigest(args.expectedRequirementsDigest))
     throw appError('VALIDATION_ERROR', 'Invalid requirements digest.');
@@ -153,11 +153,12 @@ async function calculateAtlmEstimate(db, ownerId, args, nowMs) {
     throw appError('ASSESSMENT_CONTEXT_CHANGED', messageFor('ASSESSMENT_CONTEXT_CHANGED'), 409);
   const normalized = normalizeAgentTask(args.agentTask);
   if (args.stepId || await stepSchemaReady(db)) {
-    if(!args.stepId || target.observation_unit!=='STEP' || target.status!=='PLANNED' || target.first_started_at!==null)
-      throw appError('ATLM_FORECAST_SCOPE_CHANGED','Для этапного прогноза нужен этап незапущенного плана STEP.',409);
+    const started = target.first_started_at !== null;
+    if (!args.stepId || (started ? !manualRevision : target.observation_unit !== 'STEP'))
+      throw appError('ATLM_FORECAST_SCOPE_CHANGED', 'После запуска доступна только явная правка признаков этапа.', 409);
     const active=await stepServingState(db,ownerId);
     const forecast=predictStep(active.artifact,normalized.features,active);
-    return {...forecast,formatVersion:2,forecastScope:'STEP_FROM_FIRST_START',method:ATLM_METHOD,
+    return {...forecast,formatVersion:2,forecastScope: started ? 'STEP_REVISION' : 'STEP_FROM_FIRST_START',method:ATLM_METHOD,
       requirementsDigest:target.requirementsDigest,featureDigest:'sha256:'+await hashCommandInput(normalized.features),
       calculatedAt:nowMs,sampleCount:forecast.stepCount,unavailableReason:forecast.reason};
   }

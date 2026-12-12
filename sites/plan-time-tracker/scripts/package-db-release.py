@@ -9,7 +9,7 @@ parser.add_argument("output", type=Path)
 output = parser.parse_args().output
 sources = {name:(site / "tracker-db" / name).read_bytes() for name in ("server.py", "result_parts.py", "release_migrations.py")}
 sources["tracker_schema/__init__.py"] = b""
-for name in ("0032_atlm_step_dataset.sql", "0033_atlm_step_models.sql", "0034_atlm_step_start.sql"):
+for name in ("0032_atlm_step_dataset.sql", "0033_atlm_step_models.sql", "0034_atlm_step_start.sql", "0035_step_features.sql"):
     sources["tracker_schema/" + name] = (site / "drizzle" / name).read_bytes()
 sources["__main__.py"] = b"""import argparse
 import json

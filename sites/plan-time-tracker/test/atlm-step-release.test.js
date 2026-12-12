@@ -41,17 +41,17 @@ test('one packaged release backs up the old WAL, migrates before HTTP readiness,
   }
   assert.equal((await get('/api/tracker/capabilities')).assessments.atlm.stepSchemaStatus,'READY');
   assert.equal((await get('/api/plans/'+PLAN)).plan.title,'Before 0034');
-  const backups=(await readdir(dir)).filter(n=>n.includes('.before-0034-'));
+  const backups=(await readdir(dir)).filter(n=>n.includes('.before-0035-'));
   assert.equal(backups.length,1);
   const backup=new DatabaseSync(join(dir,backups[0]),{readOnly:true});
   assert.equal(backup.prepare('SELECT title FROM plans WHERE plan_id=?').get(PLAN).title,'Before 0034');
   assert.equal(backup.prepare("SELECT count(*) n FROM sqlite_master WHERE name='atlm_step_starts'").get().n,0);
   backup.close();
-  assert.equal(c.db.sqlite.prepare('SELECT count(*) n FROM tracker_db_release_migrations').get().n,3);
+  assert.equal(c.db.sqlite.prepare('SELECT count(*) n FROM tracker_db_release_migrations').get().n,4);
   const repeated=spawnSync('python3',[archive,'--migrate-only'],{env,encoding:'utf8'});
   assert.equal(repeated.status,0,repeated.stderr);
-  assert.deepEqual(JSON.parse(repeated.stdout),{schema:'0034',applied:[],backup:null});
-  assert.equal((await readdir(dir)).filter(n=>n.includes('.before-0034-')).length,1);
+  assert.deepEqual(JSON.parse(repeated.stdout),{schema:'0035',applied:[],backup:null});
+  assert.equal((await readdir(dir)).filter(n=>n.includes('.before-0035-')).length,1);
 });
 
 test('migration errors roll back the entire release and preserve the original database',async t=>{
@@ -73,7 +73,7 @@ test('migration errors roll back the entire release and preserve the original da
   assert.equal(inject.status,0,inject.stderr);
   const res=spawnSync('python3',[broken,'--migrate-only'],{env:{...process.env,DB_FILE:file},encoding:'utf8'});
   assert.notEqual(res.status,0);assert.match(res.stderr,/missing_fixture_column/);
-  assert.equal((await readdir(dir)).filter(n=>n.includes('.before-0034-')).length,1);
+  assert.equal((await readdir(dir)).filter(n=>n.includes('.before-0035-')).length,1);
   assert.equal(c.db.sqlite.prepare("SELECT count(*) n FROM sqlite_master WHERE name='atlm_step_snapshots'").get().n,0);
   assert.equal(c.db.sqlite.prepare("SELECT count(*) n FROM sqlite_master WHERE name='atlm_step_starts'").get().n,0);
   assert.equal(c.db.sqlite.prepare('PRAGMA integrity_check').get().integrity_check,'ok');

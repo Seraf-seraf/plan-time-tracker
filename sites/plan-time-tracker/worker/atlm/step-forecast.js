@@ -1,4 +1,4 @@
-import { appError, dbFirst } from '../shared/index.js';
+import { appError, dbAll, dbFirst } from '../shared/index.js';
 import { stepAssessmentRows, stepReadiness } from './readiness.js';
 import { STEP_ENGINES, predictStep, stepServingState } from './step-model.js';
 import { normalizeAgentTask } from './model.js';
@@ -77,6 +77,42 @@ export async function plannedStepForecast(db, ownerId, planId, settings, nowMs) 
   return { assessmentReadiness, snapshot };
 }
 
+// Keep the exact forecast issued at start. Only replace edited steps, using the
+// predictions saved with their revisions, even if the active model changes later.
+async function revisedForecast(db, ownerId, planId, snapshot) {
+  const rows = await dbAll(db, `
+    SELECT a.step_id, a.sequence, coalesce(json_extract(a.assessment_json,'$.featureVersion'),a.revision) AS revision, a.assessment_json
+    FROM plan_steps s JOIN assessment_revisions a ON a.sequence=(
+      SELECT max(sequence) FROM assessment_revisions
+      WHERE owner_id=s.owner_id AND plan_id=s.plan_id AND step_id=s.step_id
+    )
+    WHERE s.owner_id=? AND s.plan_id=? AND json_extract(a.assessment_json,'$.serverEstimation.forecastScope')='STEP_REVISION'`,
+    ownerId, planId);
+  const latest = new Map(rows.map(row => [row.step_id, row]));
+  let changed = false;
+  const steps = snapshot.steps.map(step => {
+    const row = latest.get(step.stepId);
+    if (!row || row.revision <= step.revision) return step;
+    const { context, serverEstimation: prediction } = JSON.parse(row.assessment_json);
+    changed = true;
+    return {
+      ...step,
+      sequence: row.sequence,
+      revision: row.revision,
+      featureDigest: prediction.featureDigest,
+      requirementsDigest: prediction.requirementsDigest,
+      features: normalizeAgentTask(context.agentTask).features,
+      pointMs: prediction.pointMs,
+      forecastsByEngine: prediction.forecastsByEngine,
+      interval: prediction.interval,
+      reason: prediction.reason,
+      modelRevisionId: prediction.modelRevisionId,
+      calculatedAt: prediction.calculatedAt,
+    };
+  });
+  return changed ? { steps, serverEstimation: totals(steps, snapshot.schedule) } : null;
+}
+
 export async function savedStepEstimate(db, ownerId, planId, settings, nowMs) {
   const row = await dbFirst(
     db,
@@ -100,9 +136,10 @@ export async function savedStepEstimate(db, ownerId, planId, settings, nowMs) {
   }
   if (!row.snapshot_json) throw appError('SOURCE_UNAVAILABLE', 'Отсутствует исходный прогноз этапов.', 503);
   const snapshot = JSON.parse(row.snapshot_json);
+  const current = await revisedForecast(db, ownerId, planId, snapshot);
   const measurements = await readStepMeasurements(db, ownerId, planId, { startMs: 0, endMs: nowMs }, nowMs);
   const byId = new Map(measurements.map((s) => [s.stepId, s]));
-  const steps = snapshot.steps.map((s) => {
+  const steps = (current ?? snapshot).steps.map((s) => {
     const m = byId.get(s.stepId),
       status = m?.statusAtTime ?? 'PENDING';
     const pending = status === 'PENDING',
@@ -136,6 +173,7 @@ export async function savedStepEstimate(db, ownerId, planId, settings, nowMs) {
       stepActiveMs: m?.activeMs ?? null,
       measurementQuality: m?.measurementQuality ?? 'UNMEASURED',
       pointMs: remaining.RIDGE.pointMs,
+      reason: remaining.RIDGE.reason,
       forecastsByEngine: remaining,
       exhausted: !done && !pending && remaining.RIDGE.pointMs === 0,
     };
@@ -172,6 +210,7 @@ export async function savedStepEstimate(db, ownerId, planId, settings, nowMs) {
     ...snapshot,
     isStale: false,
     source: 'FROZEN_INPUT',
+    ...(current ? { current } : {}),
     serverNow: nowMs,
     forecastsByEngine: snapshot.serverEstimation.forecastsByEngine,
     remaining: { asOf: nowMs, steps, ...estimate },

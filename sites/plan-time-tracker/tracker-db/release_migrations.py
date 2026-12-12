@@ -13,9 +13,10 @@ FILES = (
     "0032_atlm_step_dataset.sql",
     "0033_atlm_step_models.sql",
     "0034_atlm_step_start.sql",
+    "0035_step_features.sql",
 )
 CREATED = re.compile(r"^CREATE\s+(?:UNIQUE\s+)?(?:TABLE|VIEW|TRIGGER|INDEX)\s+(\w+)", re.I | re.M)
-LEGACY_TRIGGERS = {"atlm_operations_start", "atlm_capture_first_start"}
+LEGACY_TRIGGERS = {"atlm_operations_start", "atlm_capture_first_start", "assessment_immutable_update"}
 
 
 def bundled_files():
@@ -41,7 +42,7 @@ def backup_database(path):
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     descriptor, temporary = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
     os.close(descriptor)
-    target = Path(temporary).with_suffix(".before-0034-" + stamp + ".sqlite3")
+    target = Path(temporary).with_suffix(".before-0035-" + stamp + ".sqlite3")
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as src:
             with closing(sqlite3.connect(temporary)) as dst:
@@ -98,4 +99,4 @@ def migrate_release(database):
         except BaseException:
             db.rollback()
             raise
-    return {"schema": "0034", "applied": applied, "backup": str(backup) if backup else None}
+    return {"schema": "0035", "applied": applied, "backup": str(backup) if backup else None}

@@ -243,6 +243,21 @@ test('rolling upgrade serves PLAN on schema 0031 and enables STEP after the orde
   const saved = (await mcp(c, 'GetSavedEstimate', { planId: PLAN })).value.result.structuredContent;
   assert.equal(saved.source, 'FROZEN_INPUT');
   assert.equal((await progress(c)).plan.status, 'RUNNING');
+  const step = { planId: PLAN, stepId: ids[0] };
+  const input = await stageInput(c, step.stepId);
+  const read = async () => (await mcp(c, 'GetTaskAssessment', step)).value.result.structuredContent;
+  assert.equal((await read()).latestAssessment, null);
+  const noPermission = await mcp(c, 'SaveTaskAssessment', {
+    schemaVersion: 1, commandId: crypto.randomUUID(), expectedVersion: 0, payload: input,
+  });
+  assert.equal(noPermission.value.result.isError, true);
+  c.advance(5000);
+  await ok(c, 'RecordAssessment', { ...input, userDirected: true }, 0);
+  const latest = (await read()).latestAssessment;
+  assert.equal(latest.serverEstimation.forecastScope, 'STEP_REVISION');
+  assert.equal((await progress(c)).plan.activeMs, 5000);
+  assert.deepEqual((await mcp(c, 'GetSavedEstimate', { planId: PLAN })).value.result.structuredContent.serverEstimation,
+    saved.serverEstimation);
 });
 
 test('an unstarted legacy plan must move to STEP before its first start', async (t) => {
@@ -258,4 +273,82 @@ test('an unstarted legacy plan must move to STEP before its first start', async 
   for (const id of ids) await ok(c, 'RecordAssessment', await stageInput(c, id), 0);
   await ok(c, 'StartPlan', { planId: PLAN }, 1);
   assert.equal((await progress(c)).plan.status, 'RUNNING');
+});
+
+test('manual STEP revisions preserve timers, baseline and the provenance of later training inputs', async (t) => {
+  const c = context();
+  t.after(() => c.close());
+  const planId = PLAN;
+  const [stepId, other] = await create(c, { schedule: { mode: 'SEQUENTIAL' } });
+  const input = await stageInput(c, stepId);
+  const read = async () => (await mcp(c, 'GetTaskAssessment', { planId, stepId })).value.result.structuredContent;
+  const estimate = async () => (await call(c, '/api/tracker/plans/' + planId + '/estimate')).value;
+  const write = (payload, expectedVersion, commandId = crypto.randomUUID()) =>
+    mcp(c, 'SaveTaskAssessment', { schemaVersion: 1, commandId, expectedVersion, payload });
+  await ok(c, 'RecordAssessment', input, 0);
+  await ok(c, 'RecordAssessment', await stageInput(c, other), 0);
+  const first = await read();
+  assert.equal(first.latestAssessment.revision, 1);
+  assert.deepEqual(first.latestAssessment.payload.context.agentTask, input.context.agentTask);
+  const revised = { ...input, reason: 'Исправлено число проверок' };
+  const denied = await write(revised, 1);
+  assert.equal(denied.value.result.isError, true);
+  assert.equal((await write({ ...input, assessmentId: crypto.randomUUID() }, 0)).value.result.isError, true);
+  assert.equal((await read()).latestAssessment.revision, 1);
+  delete revised.reason;
+  revised.userDirected = true;
+  const update = async (version) => {
+    revised.context.agentTask.requiredReviewPasses = version;
+    const id = crypto.randomUUID();
+    const response = await write(revised, version, id);
+    assert.equal(response.value.result.isError, undefined, JSON.stringify(response.value));
+    assert.equal((await write(revised, version, id)).value.result.structuredContent.replayed, true);
+    assert.equal((await write(revised, version)).value.result.isError, true);
+    const latest = (await read()).latestAssessment;
+    assert.equal(latest.revision, version + 1);
+    assert.equal(Object.hasOwn(latest.payload, 'userDirected'), false);
+    assert.equal(latest.payload.context.agentTask.requiredReviewPasses, version);
+    assert.equal(latest.serverEstimation.calculatedAt, c.now());
+  };
+  await update(1);
+  await ok(c, 'StartPlan', { planId }, 0);
+  const frozen = await estimate();
+  await ok(c, 'SetStepStatus', { stepId, status: 'RUNNING' }, 1);
+  c.advance(12345);
+  await update(2);
+  assert.equal((await estimate()).remaining.steps[0].stepActiveMs, 12345);
+  await ok(c, 'PausePlan', { planId }, 1);
+  c.advance(5000);
+  await update(3);
+  await ok(c, 'ResumePlan', { planId }, 2);
+  await ok(c, 'SetStepStatus', { stepId, status: 'DONE' }, 2);
+  await ok(c, 'SetStepStatus', { stepId: other, status: 'DONE' }, 1);
+  await ok(c, 'FinishPlan', { planId }, 3);
+  c.advance(2000);
+  await update(4);
+  assert.equal(c.db.sqlite.prepare('SELECT count(*) n FROM assessment_revisions WHERE step_id=?').get(stepId).n, 1);
+  assert.equal(c.db.sqlite.prepare(`
+    SELECT count(*) n FROM command_receipts
+    WHERE command_type='RecordAssessment' AND payload_json<>'{}'`).get().n, 0);
+  const after = await estimate();
+  assert.deepEqual(after.steps, frozen.steps);
+  assert.equal(after.current.steps[0].revision, 5);
+  assert.notEqual(after.current.steps[0].featureDigest, frozen.steps[0].featureDigest);
+  assert.equal(after.remaining.steps[0].stepActiveMs, 12345);
+  assert.equal(after.remaining.pointMs, 0);
+  assert.equal((await progress(c)).plan.activeMs, 12345);
+  const snap = (await mcp(c, 'CreateTrainingSnapshot', {
+    schemaVersion: 1, mode: 'create', commandId: crypto.randomUUID(),
+  })).value.result.structuredContent;
+  const data = (await mcp(c, 'CreateTrainingSnapshot', {
+    schemaVersion: 1, mode: 'read', view: 'rows', snapshotId: snap.stepSnapshotId,
+  })).value.result.structuredContent.rows.find(row => row.stepId === stepId);
+  assert.equal(data.featureOrigin, 'RETROSPECTIVE_PLANNED');
+  assert.equal(data.assessmentRevision, 5);
+  assert.equal(data.actualMs, 12345);
+  assert.equal(data.annotationRecordedAt, c.now());
+  assert.equal(data.sourceAvailableAt, c.now());
+  assert.equal((await command(c, 'RecordAssessment', revised, 5, undefined, 'other-owner')).status, 404);
+  await ok(c, 'DeletePlan', { planId }, 4);
+  assert.equal((await command(c, 'RecordAssessment', revised, 5)).value.error.code, 'PLAN_DELETED');
 });

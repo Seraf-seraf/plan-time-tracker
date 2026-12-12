@@ -1255,6 +1255,14 @@ test('STEP model registration validates all sources, has independent activation 
   const result=await estimate();
   assert.equal(result.modelRevisionId,a);assert.equal(result.serverEstimation.pointMs,50000);
   assert.equal(result.remaining.steps[0].exhausted,true);
+  input.context.agentTask.reuseLevel = 0;
+  await ok(c, 'RecordAssessment', { ...input, userDirected: true, reason: 'Исправлен объём повторного использования' }, 1);
+  const updated = await estimate();
+  assert.equal(updated.current.steps[0].modelRevisionId, b);
+  assert.equal(updated.current.serverEstimation.pointMs, updated.current.steps[0].pointMs);
+  assert.equal(updated.current.serverEstimation.status, 'AVAILABLE');
+  assert.deepEqual(updated.steps, result.steps);
+  assert.equal(updated.remaining.steps[0].stepActiveMs, 55000);
   await ok(c,'DeletePlan',{planId},2);
   await expectError(c,ACTIVATE,activate(a,b,4),'MODEL_SOURCES_CHANGED');
   assert.equal((await estimate()).modelRevisionId,a);

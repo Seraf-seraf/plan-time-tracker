@@ -15,7 +15,7 @@ function invalid(reason) {
   throw appError('INVALID_TEACHER_DATASET', reason, 422, { reason });
 }
 
-// Source clock, original scope, both timers and the pre-start assessment are frozen by the same
+// Source clock, original scope, both timers, the pre-start assessment and explicit corrections are frozen by the same
 // transaction as the parent snapshot. A legacy plan contributes no estimate of a child's time.
 export function freezeStepSources(db, ownerId, parentId, now, pending) {
   const id = stepIdFor(parentId);
@@ -36,8 +36,18 @@ export function freezeStepSources(db, ownerId, parentId, now, pending) {
         'planRequirementsDigest',pa.requirements_digest,'planCapturedAt',pa.recorded_at,
         'samePlanScope',json(CASE WHEN pa.requirements_json=pt.requirements_json THEN 'true' ELSE 'false' END),
         'requirementsDigest',sa.requirements_digest,'capturedAt',sa.recorded_at,'assessmentSequence',sa.sequence,
-        'assessmentId',sa.assessment_id,'assessmentRevision',sa.revision,'agentTask',json_extract(sa.assessment_json,'$.context.agentTask'),
-        'sameStepScope',json(CASE WHEN sa.requirements_json=st.requirements_json THEN 'true' ELSE 'false' END),
+        'assessmentId',sa.assessment_id,'assessmentRevision',coalesce(json_extract(sa.assessment_json,'$.featureVersion'),sa.revision),'agentTask',json_extract(sa.assessment_json,'$.context.agentTask'),
+        'correction',CASE WHEN edit.sequence IS NOT NULL AND edit.requirements_json=st.requirements_json
+          THEN json_object('assessmentId',edit.assessment_id,'assessmentRevision',coalesce(json_extract(edit.assessment_json,'$.featureVersion'),edit.revision),
+            'recordedAt',coalesce(json_extract(edit.assessment_json,'$.editedAt'),edit.recorded_at),
+            'digest',edit.requirements_digest,'agentTask',json_extract(edit.assessment_json,'$.context.agentTask')) END,
+        'sameStepScope',json(CASE WHEN sa.requirements_json=st.requirements_json
+          AND (edit.sequence IS NULL OR EXISTS(
+            SELECT 1 FROM atlm_step_starts original,json_each(original.snapshot_json,'$.steps') issued
+            WHERE original.owner_id=p.owner_id AND original.plan_id=p.plan_id
+              AND json_extract(issued.value,'$.stepId')=s.step_id
+              AND json_extract(issued.value,'$.requirementsDigest')=edit.requirements_digest))
+          THEN 'true' ELSE 'false' END),
         'stepWindows',json((SELECT json_group_array(json_object('start',start_ms,'end',end_ms)) FROM step_work_intervals w
           WHERE w.owner_id=p.owner_id AND w.step_id=s.step_id AND w.start_ms<=?)),
         'parentWindows',json((SELECT json_group_array(json_array(start_ms,end_ms)) FROM work_intervals w
@@ -61,6 +71,11 @@ export function freezeStepSources(db, ownerId, parentId, now, pending) {
          AND received.rowid<(SELECT min(start.rowid) FROM command_receipts start WHERE start.owner_id=p.owner_id
           AND start.plan_id=p.plan_id AND start.command_type='StartPlan' AND start.outcome_code='OK')
         ORDER BY a.sequence DESC LIMIT 1)
+      LEFT JOIN assessment_revisions edit ON edit.sequence=(
+        SELECT max(a.sequence) FROM assessment_revisions a
+        WHERE a.owner_id=p.owner_id AND a.plan_id=p.plan_id AND a.step_id=s.step_id
+          AND json_extract(a.assessment_json,'$.userDirected')=1
+          AND json_extract(a.assessment_json,'$.serverEstimation.forecastScope')='STEP_REVISION')
       WHERE p.owner_id=? AND ${pending.sql}`,
       )
       .bind(id, now, now, now, ownerId, ...pending.args),
@@ -71,6 +86,18 @@ function stepSource(row, now) {
   const s = JSON.parse(row.source_json);
   const parent = clippedParentWindows(s.parentWindows, { startMs: 0, endMs: now }, now);
   const timing = measureStepWindows(s.stepWindows, s.movements, parent, now);
+  // The original requirements must be provable at start. Record the correction's
+  // true availability separately so a chronological split cannot see it early.
+  const correction = s.correction && (s.sameStepScope || (!s.agentTask && s.samePlanScope))
+    ? s.correction : null;
+  if (correction) {
+    s.capturedAt ??= s.planCapturedAt;
+    s.agentTask = correction.agentTask;
+    s.assessmentRevision = correction.assessmentRevision;
+    s.assessmentId = correction.assessmentId;
+    s.requirementsDigest = correction.digest;
+    s.sameStepScope = true;
+  }
   let reason = null;
   if (s.deleted !== null) reason = 'PLAN_DELETED';
   else if (s.planStatus !== 'COMPLETED') reason = 'PLAN_NOT_COMPLETED';
@@ -87,7 +114,8 @@ function stepSource(row, now) {
     observationUnit: 'STEP',
     firstStartedAt: s.firstStartedAt,
     finishedAt: s.finishedAt,
-    sourceAvailableAt: s.finishedAt,
+    sourceAvailableAt: correction ? Math.max(s.finishedAt, correction.recordedAt) : s.finishedAt,
+    ...(correction ? { annotationRecordedAt: correction.recordedAt } : {}),
     firstMeasuredAt: timing.firstMeasuredAt,
     measurementQuality: timing.measurementQuality,
     actualMs: timing.activeMs,
@@ -99,7 +127,7 @@ function stepSource(row, now) {
     agentTask: s.agentTask,
     originalPlanDigest: s.samePlanScope ? s.planRequirementsDigest : null,
     originalPlanCapturedAt: s.planCapturedAt,
-    featureOrigin: s.agentTask ? 'NATIVE_PLANNED' : null,
+    featureOrigin: correction ? 'RETROSPECTIVE_PLANNED' : s.agentTask ? 'NATIVE_PLANNED' : null,
     reason,
   };
 }

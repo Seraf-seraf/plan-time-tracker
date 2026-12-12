@@ -98,6 +98,10 @@ const assessmentPayloadSchema = {
       properties: { agentTask: AGENT_TASK_SCHEMA },
       description: 'Bounded JSON: expected result, scope and checks',
     },
+    userDirected: {
+      enum: [true],
+      description: 'Только по прямому поручению пользователя изменить признаки этапа. Не переносите разрешение из предыдущей ревизии.',
+    },
     predictionRequest: {
       type: 'object',
       additionalProperties: false,
@@ -200,6 +204,8 @@ function validateAssessmentCommand(envelope) {
     f = p.forecast,
     c = p.complexity;
   if (Object.hasOwn(p.context, 'agentTask')) normalizeAgentTask(p.context.agentTask);
+  if (p.userDirected && (!p.stepId || !p.predictionRequest))
+    throw appError('VALIDATION_ERROR', 'Для правки признаков нужны stepId и predictionRequest.');
   if (p.predictionRequest && !Object.hasOwn(p.context, 'agentTask'))
     throw appError('VALIDATION_ERROR', 'predictionRequest requires agentTask v4.');
   if (!isSnapshotDigest(p.expectedRequirementsDigest))
@@ -223,7 +229,7 @@ function validateAssessmentCommand(envelope) {
         f.upperMs < f.lowerMs
   )
     throw appError('VALIDATION_ERROR', 'Invalid duration range in milliseconds.');
-  if (envelope.expectedVersion > 0 && !p.reason?.trim())
+  if (envelope.expectedVersion > 0 && (!p.stepId || !p.predictionRequest) && !p.reason?.trim())
     throw appError('VALIDATION_ERROR', 'Revision reason required.');
 }
 
@@ -242,7 +248,7 @@ async function assessmentView(db, ownerId, row) {
   const digest = target
     ? 'sha256:' + (await hashCommandInput(JSON.parse(target.requirements_json)))
     : null;
-  const assessment = JSON.parse(row.assessment_json);
+  const { featureVersion, editedAt, userDirected, ...assessment } = JSON.parse(row.assessment_json);
   if (assessment.serverEstimation) {
     assessment.serverEstimation = withRecordedEngineForecasts(assessment.serverEstimation);
   }
@@ -253,12 +259,12 @@ async function assessmentView(db, ownerId, row) {
   return {
     sequence: row.sequence,
     assessmentId: row.assessment_id,
-    revision: row.revision,
+    revision: featureVersion ?? row.revision,
     previousRevision: row.previous_revision,
     planId: row.plan_id,
     stepId: row.step_id,
     authorId: row.author_id,
-    recordedAt: row.recorded_at,
+    recordedAt: editedAt ?? row.recorded_at,
     assessmentReadiness: await assessmentReadiness(
       assessment,
       row.requirements_digest,
@@ -281,7 +287,7 @@ const getAssessmentSchema = {
     stepId: {
       type: 'string',
       format: 'uuid',
-      description: 'Context-only read; omit assessmentId and revision',
+      description: 'Текущие требования и latestAssessment этапа. Передайте без assessmentId и revision.',
     },
     assessmentId: { type: 'string', format: 'uuid' },
     revision: { type: 'integer', minimum: 1 },
@@ -306,14 +312,21 @@ async function readAssessment(db, ownerId, args, nowMs) {
     const digest = 'sha256:' + (await hashCommandInput(requirements));
     const latest = await dbFirst(
       db,
-      'SELECT assessment_json,requirements_digest FROM assessment_revisions WHERE owner_id=? AND plan_id=? AND step_id IS ? ORDER BY sequence DESC LIMIT 1',
+      'SELECT revision,assessment_json,requirements_digest FROM assessment_revisions WHERE owner_id=? AND plan_id=? AND step_id IS ? ORDER BY sequence DESC LIMIT 1',
       ownerId,
       args.planId,
       args.stepId ?? null,
     );
+    const saved = latest ? JSON.parse(latest.assessment_json) : null;
+    // A previous instruction authorizes one edit only. Never return it as part of a reusable payload.
+    const { serverEstimation, userDirected, reason, featureVersion, editedAt, ...payload } = saved ?? {};
     return {
+      ...(args.stepId ? {
+        stepFeatureEditsAvailable: await stepEditsAvailable(db),
+        latestAssessment: saved ? { revision: featureVersion ?? latest.revision, payload, serverEstimation } : null,
+      } : {}),
       assessmentReadiness: await assessmentReadiness(
-        latest ? JSON.parse(latest.assessment_json) : null,
+        saved,
         latest?.requirements_digest,
         digest,
       ),
@@ -340,7 +353,7 @@ async function readAssessment(db, ownerId, args, nowMs) {
       ? rows[0]
       : await dbFirst(
           db,
-          'SELECT * FROM assessment_revisions WHERE owner_id=? AND plan_id=? AND assessment_id=? AND revision=?',
+          'SELECT * FROM assessment_revisions WHERE owner_id=? AND plan_id=? AND assessment_id=? AND coalesce(json_extract(assessment_json,\'$.featureVersion\'),revision)=?',
           ownerId,
           args.planId,
           args.assessmentId,
@@ -476,7 +489,8 @@ async function readEstimationHistory(db, ownerId, args, nowMs) {
   const selection = args.targets.map(() => '(plan_id=? AND step_id IS ?)').join(' OR '),
     history = await dbAll(
       db,
-      `SELECT * FROM assessment_revisions WHERE owner_id=? AND (${selection}) AND sequence>? AND sequence<=? AND recorded_at<=? ORDER BY sequence LIMIT ?`,
+      `SELECT * FROM assessment_revisions WHERE owner_id=? AND (${selection}) AND sequence>? AND sequence<=?
+        AND coalesce(json_extract(assessment_json,'$.editedAt'),recorded_at)<=? ORDER BY sequence LIMIT ?`,
       ownerId,
       ...args.targets.flatMap((t) => [t.planId, t.stepId ?? null]),
       args.afterSequence ?? 0,
@@ -629,12 +643,24 @@ async function executeTrackerCommand(db, identity, envelope, channel, nowMs) {
   let predictionPreparationError = null;
   let predictionKeyColumn = 'snapshot_key';
   let predictionInputKey = null;
+  let calculatedAfterStart = false;
   if (envelope.commandType === 'RecordAssessment') {
     const settings = await planSettings(db, identity.ownerId, input.planId);
-    if (!input.stepId && await stepSchemaReady(db))
+    const stepsEnabled = await stepSchemaReady(db);
+    if (!input.stepId && stepsEnabled)
       throw appError('VALIDATION_ERROR', 'Укажите stepId. Прогноз плана рассчитывается по этапам.');
-    if (input.stepId && input.predictionRequest && settings.observationUnit !== 'STEP')
-      throw appError('VALIDATION_ERROR','Для прогноза по этапу выберите режим STEP.');
+    if (input.stepId && input.predictionRequest && !stepsEnabled)
+      throw appError('VALIDATION_ERROR', 'Для прогноза по этапу требуется STEP.');
+    if (input.stepId && stepsEnabled) {
+      if ((envelope.expectedVersion || input.userDirected) && !(await stepEditsAvailable(db)))
+        throw appError('STEP_SCHEMA_PENDING', 'Для правки признаков требуется миграция 0035.', 503);
+      if (!input.predictionRequest)
+        throw appError('VALIDATION_ERROR', 'Для признаков этапа требуется пересчёт ATLM.');
+      if (settings.observationUnit !== 'STEP' && !input.userDirected)
+        throw appError('VALIDATION_ERROR', 'Для прогноза по этапу выберите режим STEP.');
+      if (channel === 'mcp' && envelope.expectedVersion > 0 && !input.userDirected)
+        throw appError('VALIDATION_ERROR', 'Менять признаки можно только по прямому поручению пользователя.');
+    }
     const target = await assessmentTarget(db, identity.ownerId, input.planId, input.stepId);
     const requirementsJson = target?.requirements_json || '{}';
     let storedInput = Object.hasOwn(input.context, 'agentTask')
@@ -659,9 +685,15 @@ async function executeTrackerCommand(db, identity, envelope, channel, nowMs) {
             agentTask: storedInput.context.agentTask,
           },
           nowMs,
+          { manualRevision: input.userDirected === true },
         );
-        if(input.stepId){predictionInputKey=JSON.stringify([serverEstimation.activationVersion??0,serverEstimation.modelSourceValid==null?null:Number(serverEstimation.modelSourceValid)]);}
-        else if (usesTrainedModel(serverEstimation)) {
+        if (input.stepId) {
+          calculatedAfterStart = serverEstimation.forecastScope === 'STEP_REVISION';
+          predictionInputKey = JSON.stringify([
+            serverEstimation.activationVersion ?? 0,
+            serverEstimation.modelSourceValid == null ? null : Number(serverEstimation.modelSourceValid),
+          ]);
+        } else if (usesTrainedModel(serverEstimation)) {
           predictionKeyColumn = 'model_key';
           if (forecastInput?.model_can_serve && forecastInput.active_model_id === serverEstimation.modelRevisionId) {
             predictionInputKey = forecastInput.model_key;
@@ -684,6 +716,9 @@ async function executeTrackerCommand(db, identity, envelope, channel, nowMs) {
       }
     } else if (input.stepId === undefined) {
       storedInput = { ...storedInput, forecastsByEngine: unavailableEngineForecasts('FORECAST_NOT_REQUESTED') };
+    }
+    if (input.stepId && envelope.expectedVersion > 0) {
+      storedInput = { ...storedInput, featureVersion: envelope.expectedVersion + 1, editedAt: nowMs };
     }
     const assessmentJson = JSON.stringify(storedInput);
     if (new TextEncoder().encode(assessmentJson).length > V4_TASK_MAX_BYTES)
@@ -717,21 +752,30 @@ async function executeTrackerCommand(db, identity, envelope, channel, nowMs) {
             `SELECT json_array(coalesce((SELECT max(version) FROM atlm_step_activations WHERE owner_id=?1),0),
               (SELECT h.valid FROM atlm_step_activations a JOIN atlm_step_model_health h ON h.owner_id=a.owner_id AND h.id=a.model_id
                WHERE a.owner_id=?1 ORDER BY version DESC LIMIT 1)) AS snapshot_key
-              FROM atlm_plan_settings WHERE owner_id=?1 AND plan_id=?2 AND observation_unit='STEP'`:
+              FROM plans p WHERE p.owner_id=?1 AND p.plan_id=?2
+                AND (EXISTS (SELECT 1 FROM atlm_plan_settings WHERE owner_id=?1 AND plan_id=?2 AND observation_unit='STEP')
+                     OR (p.first_started_at IS NOT NULL AND ?3=1))`:
             CURRENT_FORECAST_INPUT_SQL})
         INSERT OR IGNORE INTO command_receipts
         (owner_id,command_id,payload_hash,command_type,plan_id,expected_version,server_now_ms,actor_id,actor_type,payload_json,outcome_code,result_json,recorded_at)
         SELECT ?,?,?,?,?,?,?,?,?,?,CASE
           WHEN NOT EXISTS(SELECT 1 FROM plans WHERE owner_id=? AND plan_id=?) THEN 'PLAN_NOT_FOUND'
           WHEN EXISTS(SELECT 1 FROM plans WHERE owner_id=? AND plan_id=? AND deleted_at IS NOT NULL) THEN 'PLAN_DELETED'
-          WHEN EXISTS(SELECT 1 FROM plans WHERE owner_id=? AND plan_id=? AND first_started_at IS NOT NULL) THEN 'ATLM_FORECAST_SCOPE_CHANGED'
+          WHEN EXISTS(SELECT 1 FROM plans WHERE owner_id=? AND plan_id=? AND first_started_at IS NOT NULL)
+            AND ?=0 THEN 'ATLM_FORECAST_SCOPE_CHANGED'
+          ${input.stepId ? `WHEN EXISTS (
+            SELECT 1 FROM assessment_revisions a WHERE a.sequence=(
+              SELECT max(sequence) FROM assessment_revisions WHERE owner_id=?1 AND plan_id=?2 AND step_id=?
+            ) AND (a.assessment_id<>? OR coalesce(json_extract(a.assessment_json,'$.featureVersion'),a.revision)<>?)
+          ) THEN 'VERSION_CONFLICT'` : ''}
           WHEN ? IS NOT NULL THEN ?
           WHEN NOT EXISTS(SELECT 1 FROM source WHERE ${predictionKeyColumn}=?) THEN 'ATLM_MODEL_CHANGED'
-          ELSE 'PENDING' END,?,?`,
+          ELSE ${input.stepId && envelope.expectedVersion > 0 ? "'REPLACE_STEP_FEATURES'" : "'PENDING'"} END,?,?`,
         )
         .bind(
           identity.ownerId,
           input.planId,
+          ...(input.stepId ? [Number(Boolean(input.userDirected))] : []),
           ...values,
           identity.ownerId,
           planId,
@@ -739,6 +783,8 @@ async function executeTrackerCommand(db, identity, envelope, channel, nowMs) {
           planId,
           identity.ownerId,
           planId,
+          Number(calculatedAfterStart),
+          ...(input.stepId ? [input.stepId, input.assessmentId, envelope.expectedVersion] : []),
           predictionPreparationError,
           predictionPreparationError,
           predictionInputKey,
@@ -1480,8 +1526,14 @@ async function buildStepAnalytics(db, ownerId, planId, filter, nowMs) {
   return { planId, period: { from: filter.from, to: filter.to, timeZone }, asOf, steps };
 }
 
+async function stepEditsAvailable(db) {
+  return Boolean(await dbFirst(db,
+    "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='replace_step_features'"));
+}
+
 async function readTrackerCapabilities(db, ownerId) {
   const stagesAvailable=await stepSchemaReady(db);
+  const canEditFeatures=stagesAvailable && await stepEditsAvailable(db);
   return {
     available: true,
     schemaVersion: 2,
@@ -1491,7 +1543,13 @@ async function readTrackerCapabilities(db, ownerId) {
       recordTool: 'RecordAssessment',
       getTool: 'GetAssessment',
       historyTool: 'GetEstimationHistory',
-      immutableRevisions: true,
+      immutableRevisions: !canEditFeatures,
+      stepFeatureEdits: {
+        available: canEditFeatures,
+        storage: 'LATEST_ONLY',
+        requireUserDirection: true,
+        versionField: 'latestAssessment.revision',
+      },
       agentDefinedMethods: true,
       maxPayloadBytes: V4_TASK_MAX_BYTES,
       maxJsonDepth: 12,
