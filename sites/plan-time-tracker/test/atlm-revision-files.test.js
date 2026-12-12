@@ -1,12 +1,11 @@
+import { startService } from './fixtures/sqlite-service.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash, randomBytes } from 'node:crypto';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rename, rm, writeFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { once } from 'node:events';
-import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { configuredDatabase } from '../tracker-db/index.js';
 import {
@@ -269,36 +268,8 @@ test('maximum-size TEXT parts round-trip through the real remote SQLite adapter'
   ownerRows(c);
   c.close();
   const token = 'file-protocol-integration-test'.repeat(2);
-  const proc = spawn('python3', ['-B', '-u', '-c', [
-    'import server, socket',
-    'server.PARTS.clock = lambda: 0',
-    'class Handler(server.Handler):',
-    '    protocol_version = "HTTP/1.1"',
-    '    def setup(self):',
-    '        super().setup()',
-    '        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)',
-    '    def log_message(self, *_args):',
-    '        pass',
-    'httpd = server.Server(("127.0.0.1", 0), Handler)',
-    'print(httpd.server_port, flush=True)',
-    'httpd.serve_forever()',
-  ].join('\n')], {
-    cwd: fileURLToPath(new URL('../tracker-db', import.meta.url)),
-    env: { ...process.env, DB_TOKEN: token, DB_FILE: databasePath },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  t.after(async () => {
-    if (proc.exitCode === null && proc.signalCode === null) {
-      const exit = once(proc, 'exit');
-      proc.kill();
-      await exit;
-    }
-    await rm(dir, { recursive: true, force: true });
-  });
-  const [port] = await Promise.race([
-    once(createInterface({ input: proc.stdout }), 'line'),
-    once(proc, 'exit').then(([code]) => { throw new Error('Remote SQLite fixture exited with code ' + code); }),
-  ]);
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const port = await startService(t, databasePath, token);
   const fetchHttp = globalThis.fetch;
   t.mock.method(globalThis, 'fetch', (url, options) => fetchHttp('http://127.0.0.1:' + port + new URL(url).pathname, options));
   const db = configuredDatabase({ DB_DRIVER: 'remote-sqlite', DB_URL: 'https://db.test/_tracker-db/', DB_TOKEN: token });

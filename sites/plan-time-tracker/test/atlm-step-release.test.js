@@ -1,80 +1,81 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readdir,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {spawn,spawnSync} from 'node:child_process';
-import {createInterface} from 'node:readline';
-import {once} from 'node:events';
-import {fileURLToPath} from 'node:url';
-import {DatabaseSync} from 'node:sqlite';
-import {context,migrations,ok,PLAN} from './fixtures/tracker-db.mjs';
-import {createWorker} from '../worker/index.js';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { context, migrations, ok, PLAN } from './fixtures/tracker-db.mjs';
+import { startService } from './fixtures/sqlite-service.mjs';
+import worker from '../dist/server/index.js';
 
-const packageScript=fileURLToPath(new URL('../scripts/package-db-release.py',import.meta.url));
-test('one packaged release backs up the old WAL, migrates before HTTP readiness, and serves the same rows',async t=>{
-  const dir=await mkdtemp(join(tmpdir(),'atlm-step-release-'));
-  t.after(()=>rm(dir,{recursive:true,force:true}));
-  const archive=join(dir,'tracker-db.pyz'),file=join(dir,'tracker.sqlite3');
-  const packaged=spawnSync('python3',[packageScript,archive],{encoding:'utf8'});
-  assert.equal(packaged.status,0,packaged.stderr);
-  const c=context(migrations.indexOf('0032_atlm_step_dataset.sql'),{databasePath:file});
-  t.after(()=>c.close());c.db.sqlite.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0');
-  await ok(c,'CreatePlan',{planId:PLAN,title:'Before 0034',planCreatedAt:{precision:'dateOnly',on:'2026-01-01',timeZone:'UTC'}});
-  const env={...process.env,DB_FILE:file,DB_PORT:'0',DB_TOKEN:'isolated-release-verification-token-123'};
-  const service=spawn('python3',[archive],{env,stdio:['ignore','pipe','pipe']});
-  const exit=once(service,'exit');
-  t.after(async()=>{if(service.exitCode===null && !service.killed)service.kill();await exit;});
-  let port;const lines=createInterface({input:service.stdout});
-  for await(const line of lines){const match=line.match(/ready on port (\d+)/);if(match){port=match[1];break;}}
-  assert.ok(port,'packaged service must open its socket after the migration');
-  const localFetch=globalThis.fetch;
-  t.mock.method(globalThis,'fetch',(request,options)=>{
-    const endpoint=new URL(request);assert.equal(endpoint.origin,'https://release-fixture.invalid');
-    return localFetch('http://127.0.0.1:'+port+endpoint.pathname,options);
+async function setup(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'atlm-step-release-'));
+  const file = join(dir, 'tracker.sqlite3');
+  const c = context(migrations.indexOf('0032_atlm_step_dataset.sql'), { databasePath: file });
+  t.after(async () => {
+    c.close();
+    await rm(dir, { recursive: true, force: true });
   });
-  const dbEnv={DB_DRIVER:'remote-sqlite',DB_URL:'https://release-fixture.invalid/_tracker-db/',DB_TOKEN:env.DB_TOKEN};
-  const worker=createWorker(c.now);
-  async function get(route){
-    const res=await worker.fetch(new Request('http://localhost'+route,{headers:{'oai-authenticated-user-id':'source-evidence-owner'}}),dbEnv);
-    assert.equal(res.status,200);return res.json();
-  }
-  assert.equal((await get('/api/tracker/capabilities')).assessments.atlm.stepSchemaStatus,'READY');
-  assert.equal((await get('/api/plans/'+PLAN)).plan.title,'Before 0034');
-  const backups=(await readdir(dir)).filter(n=>n.includes('.before-0035-'));
-  assert.equal(backups.length,1);
-  const backup=new DatabaseSync(join(dir,backups[0]),{readOnly:true});
-  assert.equal(backup.prepare('SELECT title FROM plans WHERE plan_id=?').get(PLAN).title,'Before 0034');
-  assert.equal(backup.prepare("SELECT count(*) n FROM sqlite_master WHERE name='atlm_step_starts'").get().n,0);
-  backup.close();
-  assert.equal(c.db.sqlite.prepare('SELECT count(*) n FROM tracker_db_release_migrations').get().n,4);
-  const repeated=spawnSync('python3',[archive,'--migrate-only'],{env,encoding:'utf8'});
-  assert.equal(repeated.status,0,repeated.stderr);
-  assert.deepEqual(JSON.parse(repeated.stdout),{schema:'0035',applied:[],backup:null});
-  assert.equal((await readdir(dir)).filter(n=>n.includes('.before-0035-')).length,1);
+  const sql = c.db.sqlite;
+  sql.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0');
+  await ok(c, 'CreatePlan', {
+    planId: PLAN, title: 'Before 0032',
+    planCreatedAt: { precision: 'dateOnly', on: '2026-01-01', timeZone: 'UTC' },
+  });
+  const env = {
+    DB_DRIVER: 'remote-sqlite', DB_URL: 'https://release-fixture.invalid/_tracker-db/',
+    DB_TOKEN: 'isolated-release-verification-token-123',
+  };
+  const port = await startService(t, file, env.DB_TOKEN);
+  const localFetch = globalThis.fetch;
+  const endpoint = 'http://127.0.0.1:' + port + '/_tracker-db/';
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', (request, options) => {
+    assert.equal(String(request), env.DB_URL);
+    calls.push(JSON.parse(options.body));
+    return localFetch(endpoint, options);
+  });
+  const raw = body => localFetch(endpoint, {
+    method: 'POST', headers: { authorization: 'Bearer ' + env.DB_TOKEN }, body: JSON.stringify(body),
+  });
+  const get = route => worker.fetch(new Request('https://tracker.invalid' + route, {
+    headers: { 'oai-authenticated-user-id': 'source-evidence-owner' },
+  }), { ...env });
+  const backups = async () => (await readdir(dir)).filter(n => n.includes('.before-')).map(name => join(dir, name));
+  return { sql, raw, calls, get, backups };
+}
+
+test('the first application request migrates 0031 with its WAL, keeping older clients and cold starts safe', async t => {
+  const { get, raw, sql, calls, backups } = await setup(t);
+  const previous = await raw({ mode: 'first', statements: [{ sql: 'SELECT title FROM plans', args: [] }] });
+  assert.equal((await previous.json()).results[0].results[0].title, 'Before 0032');
+  assert.equal((await backups()).length, 0);
+  const response = await get('/api/tracker/capabilities');
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).assessments.stepFeatureEdits.available, true);
+  assert.equal((await (await get('/api/plans/' + PLAN)).json()).plan.title, 'Before 0032');
+  assert.equal(calls.filter(item => item.mode === 'migrate').length, 1);
+  const copies = await backups();
+  assert.equal(copies.length, 1);
+  const copy = new DatabaseSync(copies[0], { readOnly: true });
+  try {
+    assert.equal(copy.prepare('SELECT title FROM plans WHERE plan_id=?').get(PLAN).title, 'Before 0032');
+    assert.equal(copy.prepare("SELECT count(*) n FROM sqlite_master WHERE name='atlm_step_starts'").get().n, 0);
+  } finally { copy.close(); }
+  assert.equal(sql.prepare('SELECT count(*) n FROM tracker_db_release_migrations').get().n,
+    migrations.filter(name => name >= '0032_').length);
 });
 
-test('migration errors roll back the entire release and preserve the original database',async t=>{
-  const dir=await mkdtemp(join(tmpdir(),'atlm-step-release-failure-'));
-  t.after(()=>rm(dir,{recursive:true,force:true}));
-  const archive=join(dir,'tracker-db.pyz'),file=join(dir,'tracker.sqlite3');
-  assert.equal(spawnSync('python3',[packageScript,archive]).status,0);
-  const c=context(migrations.indexOf('0032_atlm_step_dataset.sql'),{databasePath:file});t.after(()=>c.close());
-  // Inject a late failure into a copy of the test artifact, after 0032 has executed.
-  const broken=join(dir,'fixture-broken.pyz');
-  const inject=spawnSync('python3',['-c',[
-    'import sys,zipfile',
-    'with zipfile.ZipFile(sys.argv[1]) as src,zipfile.ZipFile(sys.argv[2],"w") as dst:',
-    ' for item in src.infolist():',
-    '  data=src.read(item)',
-    '  if item.filename.endswith("0033_atlm_step_models.sql"):data+=b"SELECT missing_fixture_column FROM plans;\\n"',
-    '  dst.writestr(item,data)',
-  ].join('\n'),archive,broken],{encoding:'utf8'});
-  assert.equal(inject.status,0,inject.stderr);
-  const res=spawnSync('python3',[broken,'--migrate-only'],{env:{...process.env,DB_FILE:file},encoding:'utf8'});
-  assert.notEqual(res.status,0);assert.match(res.stderr,/missing_fixture_column/);
-  assert.equal((await readdir(dir)).filter(n=>n.includes('.before-0035-')).length,1);
-  assert.equal(c.db.sqlite.prepare("SELECT count(*) n FROM sqlite_master WHERE name='atlm_step_snapshots'").get().n,0);
-  assert.equal(c.db.sqlite.prepare("SELECT count(*) n FROM sqlite_master WHERE name='atlm_step_starts'").get().n,0);
-  assert.equal(c.db.sqlite.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+test('a late migration failure rolls back the full release and a new request retries safely', async t => {
+  const { sql, get, backups } = await setup(t);
+  // A conflict outside the names used for legacy detection fails after the first migration.
+  sql.exec('DROP TRIGGER assessment_immutable_update');
+  const failed = await get('/api/tracker/capabilities');
+  assert.equal(failed.status, 503);
+  assert.equal((await failed.json()).error.code, 'DB_MIGRATION_FAILED');
+  assert.equal((await backups()).length, 1);
+  assert.equal(sql.prepare("SELECT count(*) n FROM sqlite_master WHERE name IN ('atlm_step_snapshots','atlm_step_starts','tracker_db_release_migrations')").get().n, 0);
+  assert.equal(sql.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+  sql.exec("CREATE TRIGGER assessment_immutable_update BEFORE UPDATE ON assessment_revisions BEGIN SELECT RAISE(ABORT,'ASSESSMENT_IMMUTABLE'); END;");
+  assert.equal((await get('/api/tracker/capabilities')).status, 200);
 });

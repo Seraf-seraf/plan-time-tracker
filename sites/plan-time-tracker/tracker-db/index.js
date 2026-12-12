@@ -1,3 +1,5 @@
+import { migrationGate } from "./migrate.js";
+
 // Server-only configuration. A transport failure must never change the selected writer.
 const DEFAULT_DB_TIMEOUT_MS = 30000;
 
@@ -111,11 +113,13 @@ export function configuredDatabase(env) {
       !env.DB_TOKEN || !Number.isSafeInteger(timeout) || timeout <= 0) {
     throw new Error("Invalid remote SQLite configuration");
   }
+  const ensureSchema = migrationGate(env, endpoint, timeout);
   return {
     prepare(sql) { return new RemoteStatement(this, sql); },
     batch(statements) { return this.execute(statements, "batch"); },
     async execute(statements, mode) {
       if (statements.some(s => s.database !== this)) throw new Error("Mixed database batch");
+      await ensureSchema();
       const signal = AbortSignal.timeout(timeout);
       const headers = { authorization: "Bearer " + env.DB_TOKEN, "content-type": "application/json" };
       const response = await fetch(endpoint, {

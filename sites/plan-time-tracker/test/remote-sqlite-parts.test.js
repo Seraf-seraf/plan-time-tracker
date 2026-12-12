@@ -1,38 +1,21 @@
+import { context } from './fixtures/tracker-db.mjs';
+import { startService } from './fixtures/sqlite-service.mjs';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { once } from 'node:events';
-import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { configuredDatabase } from '../tracker-db/index.js';
 
 test('remote SQLite reads immutable parts after a lost response and executes a write once', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'tracker-parts-'));
   const token = 'integration-test-only'.repeat(2);
-  const proc = spawn('python3', ['-B', '-u', '-c', [
-    'import result_parts, server, sqlite3',
-    'result_parts.MAX_RESULTS = 1',
-    'db = sqlite3.connect(server.DATABASE)',
-    'db.execute("CREATE TABLE data(body TEXT)")',
-    'db.close()',
-    'httpd = server.Server(("127.0.0.1", 0), server.Handler)',
-    'print(httpd.server_port, flush=True)',
-    'httpd.serve_forever()',
-  ].join('\n')], {
-    cwd: fileURLToPath(new URL('../tracker-db', import.meta.url)),
-    env: { ...process.env, DB_TOKEN: token, DB_FILE: join(dir, 'data.sqlite3') },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  t.after(async () => {
-    const exit = once(proc, 'exit');
-    proc.kill();
-    await exit;
-    await rm(dir, { recursive: true, force: true });
-  });
-  const [port] = await once(createInterface({ input: proc.stdout }), 'line');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const databasePath = join(dir, 'data.sqlite3');
+  const c = context(undefined, { databasePath });
+  c.db.sqlite.exec('CREATE TABLE data(body TEXT)');
+  c.close();
+  const port = await startService(t, databasePath, token);
   const realFetch = globalThis.fetch;
   const attempts = new Map();
   let statements = 0;
@@ -42,7 +25,7 @@ test('remote SQLite reads immutable parts after a lost response and executes a w
     const path = new URL(url).pathname;
     const local = 'http://127.0.0.1:' + port + path;
     if (!path.endsWith('/parts')) {
-      statements++;
+      if (JSON.parse(options.body).statements) statements++;
       return realFetch(local, options);
     }
     const {id, index, release} = JSON.parse(options.body);
