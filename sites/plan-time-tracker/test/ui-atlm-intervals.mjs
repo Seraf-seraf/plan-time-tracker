@@ -95,7 +95,7 @@ try {
  assert.doesNotMatch(await features.innerText(),/environmentId:|modelId:|AI_AGENT/);
  await page.setViewportSize({width:320,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await page.screenshot({path:resolve(dir,'features-mobile.png'),fullPage:true});await page.setViewportSize({width:1440,height:1000});
- taskFailure=true;await page.locator('[data-view="overview"]').click();await page.locator('[data-plan-id="'+target.planId+'"] .plan-open').first().click();await forecast.waitFor();await page.waitForFunction(()=>!document.querySelector('.atlm-plan-estimate')?.hasAttribute('aria-busy'));
+ taskFailure=true;await page.locator('[data-view="plans"]').click();await page.locator('[data-plan-id="'+target.planId+'"] .plan-open').first().click();await forecast.waitFor();await page.waitForFunction(()=>!document.querySelector('.atlm-plan-estimate')?.hasAttribute('aria-busy'));
  await forecast.getByText('Признаки',{exact:true}).click();assert.match(await forecast.innerText(),/Не удалось загрузить признаки/);assert.match(await forecast.innerText(),/Около/);
  // The feature retry re-reads both optional sources for the already open plan.
  // Inject a failed fact read here so navigation and background requests cannot consume a call-count fault.

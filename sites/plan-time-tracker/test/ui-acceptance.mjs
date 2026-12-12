@@ -35,17 +35,17 @@ try {
   const widths = [];
   for (const width of [320, 360, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 1000 });
-    await page.locator('[data-view="overview"]').click();
+    await page.locator('[data-view="plans"]').click();
     await page.locator("#newPlan").click();await page.locator("#title").fill("Draft preserved until close");
     assert.equal(await page.locator("#title").evaluate(node => node === document.activeElement), true);
     await page.keyboard.press("Escape");assert.equal(await page.locator("#modal").isVisible(), false);
     assert.equal(await page.locator("#newPlan").evaluate(node => node === document.activeElement), true);
-    for (const view of ["overview", "plans", "analytics", "settings"]) {
+    for (const view of ["plans", "analytics", "settings"]) {
       await page.locator('[data-view="' + view + '"]').click();
       assert.equal(await page.locator('[data-view="' + view + '"]').getAttribute("aria-current"), "page");
       assert.equal(await page.locator('#view-' + view).isVisible(), true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, view + " overflows at " + width);
-      if (width <= 390 && (view === "overview" || view === "plans")) {
+      if (width <= 390 && view === "plans") {
         const panel = page.locator('#view-' + view + ' .period-filter');
         if (view === 'plans') {
           await panel.locator('.period-toggle').click();

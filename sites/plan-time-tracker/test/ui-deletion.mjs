@@ -37,7 +37,7 @@ await page.route("**/*", async route => {
   if (body?.commandType === "DeletePlan" && holdDelete) await new Promise(resolve => { releaseDelete = resolve; });
   return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
 });
-const active = id => page.locator('#active .active-plan[data-plan-id="' + id + '"]');
+const active = id => page.locator('#plans .row[data-status=RUNNING][data-plan-id="' + id + '"]');
 const confirm = () => page.once("dialog", dialog => dialog.accept());
 const bState = () => JSON.stringify({ plan: c.db.sqlite.prepare("SELECT * FROM plans WHERE plan_id=?").get(B), intervals: c.db.sqlite.prepare("SELECT * FROM work_intervals WHERE plan_id=?").all(B) });
 try {
@@ -94,10 +94,10 @@ try {
   await page.locator('#plans [data-plan-id="' + B + '"]').getByRole("button", { name: "План B", exact: true }).click();
   const draft = page.locator("#planDetail").getByRole("textbox", { name: "Название плана", exact: true });await draft.fill("Черновик B");
   assert(releaseDelete);releaseDelete();
-  await page.waitForFunction(() => document.querySelectorAll("#active>.active-plan").length === 1);
+  await page.waitForFunction(() => document.querySelectorAll("#plans>.row[data-status=RUNNING]").length === 1);
   assert.equal(await page.locator("#planDetail").getAttribute("data-plan-id"), B);assert.equal(await draft.inputValue(), "Черновик B");
   assert.equal(bState(), beforeB);assert.deepEqual(errors, []);
-  // Actual list/overview/trash cards: every status, long titles and unbroken words.
+  // Actual list/trash cards: every status, long titles and unbroken words.
   for (const status of ["PLANNED", "RUNNING", "PAUSED", "COMPLETED", "DELETED"]) {
     c.advance(1);
     const created = await ok(c, "CreatePlan", { title: (status + " · Очень длинное название плана для проверки расположения кнопок · " + "ДлинноеСлово".repeat(12)).slice(0, 200), planCreatedAt: { precision: "dateOnly", on: "2026-10-15", timeZone: "UTC" } });
@@ -114,7 +114,7 @@ try {
   const layoutChecks = [];
   for (const width of [320, 360, 390, 600, 1440]) {
     await page.setViewportSize({ width, height: 1100 });
-    for (const view of ["plans", "overview", "deleted"]) {
+    for (const view of ["plans", "deleted"]) {
       if (view === "deleted") {
         await page.locator('[data-view="settings"]').click();
         await page.locator("#openDeleted").click();
@@ -127,7 +127,7 @@ try {
       if (view === "deleted") await page.waitForFunction(() => document.querySelectorAll("#deleted>.row").length === 103);
       const geometry = await page.locator('#view-' + view).evaluate((root) => {
         const failures = [];
-        for (const group of root.querySelectorAll(".row>.row-right,.active-plan>.actions")) {
+        for (const group of root.querySelectorAll(".row>.row-right")) {
           if (!group.checkVisibility()) continue;
           const controls = [...group.children], outer = group.getBoundingClientRect();
           for (const [index, control] of controls.entries()) {
@@ -154,10 +154,6 @@ try {
       });
       assert.deepEqual(geometry, { failures: [], overflow: false }, view + " at " + width);
       await page.screenshot({ path: resolve(artifacts, "cards-" + view + "-" + width + ".png") });
-      if (view === "overview") {
-        await page.locator("#active>.active-plan").first().screenshot({ path: resolve(artifacts, "card-active-" + width + ".png") });
-        await page.locator("#recent").screenshot({ path: resolve(artifacts, "cards-recent-" + width + ".png") });
-      }
       if (view === "plans") await page.locator("#plans").screenshot({ path: resolve(artifacts, "cards-plans-" + width + ".png") });
       layoutChecks.push({ view, width, ...geometry });
     }

@@ -26,14 +26,9 @@ export const UI_ENHANCEMENTS = String.raw`(()=> {
     toolbar.append(fromWrap,toWrap,modeWrap,apply);
     const stats=make("div",null,"metrics");
     panel.append(heading,toolbar,stats);
-    if(id==="overview")target.append(panel);else target.prepend(panel);
+    target.prepend(panel);
     return {panel,from,to,mode,apply,stats};
   }
-  const overview=q("#view-overview");
-  const overviewFilter=addFilterPanel(overview,"overview","Фильтр периода");
-  overviewFilter.mode.closest(".field").remove();
-  const overviewHeading=overviewFilter.panel.querySelector("h2");
-  overviewHeading.textContent="Показатели периода";
   const planFilter=addFilterPanel(q("#view-plans"),"plan","Планы за период");
   planFilter.panel.classList.add("plan-period-panel");
   const periodToggle=make("button",null,"period-toggle");
@@ -68,7 +63,7 @@ export const UI_ENHANCEMENTS = String.raw`(()=> {
       target.append(box);
     });
   }
-  async function loadFilter(filter, overviewMode, preservePage=false) {
+  async function loadFilter(filter, preservePage=false) {
     const requestId=(filterRequestIds.get(filter)||0)+1;
     filterRequestIds.set(filter,requestId);
     const selection=preservePage&&filter.requested
@@ -87,7 +82,7 @@ export const UI_ENHANCEMENTS = String.raw`(()=> {
     if(filterRequestIds.get(filter)!==requestId)return null;
     filter.applied=selection;
     renderMetrics(filter.stats,data);
-    if(overviewMode)return data;
+    if(!preservePage)q("#runningOnly").setAttribute("aria-pressed","false");
     const shortDate=day=>day.split("-").reverse().join(".");
     periodDates.textContent=(selection.mode==="finished"?"Завершённые":"Активность")+" · "+
       shortDate(selection.from)+" – "+shortDate(selection.to);
@@ -104,8 +99,7 @@ export const UI_ENHANCEMENTS = String.raw`(()=> {
   }
   window.addEventListener("plan-time-zone-changed",event=>{
     state.zone=normalizeZone(event.detail);
-    loadFilter(overviewFilter,true).catch(e=>window.alert(e.message));
-    loadFilter(planFilter,false).catch(e=>window.alert(e.message));
+    loadFilter(planFilter).catch(e=>window.alert(e.message));
     if(!q("#view-analytics").classList.contains("hidden"))q("#apply").click();
   });
   function defaults(filter) {
@@ -113,28 +107,26 @@ export const UI_ENHANCEMENTS = String.raw`(()=> {
     if(!filter.from.value)filter.from.value=localDate(fromDate);
     if(!filter.to.value)filter.to.value=today;
   }
-  defaults(overviewFilter);defaults(planFilter);
-  overviewFilter.apply.onclick=()=>loadFilter(overviewFilter,true).catch(e=>window.alert(e.message));
-  planFilter.apply.onclick=()=>loadFilter(planFilter,false).catch(e=>window.alert(e.message));
-  planFilter.mode.onchange=()=>loadFilter(planFilter,false).catch(e=>window.alert(e.message));
+  defaults(planFilter);
+  planFilter.apply.onclick=()=>loadFilter(planFilter).catch(e=>window.alert(e.message));
+  planFilter.mode.onchange=()=>loadFilter(planFilter).catch(e=>window.alert(e.message));
   let planFilterReady=false;
   window.addEventListener("plan-time-tracker:plans-rendered",()=>{
     if(!planFilterReady)return;
-    loadFilter(overviewFilter,true,true).catch(e=>window.alert(e.message));
-    loadFilter(planFilter,false,true).catch(e=>window.alert(e.message));
+    loadFilter(planFilter,true).catch(e=>window.alert(e.message));
   });
   // Analytics uses the base loader so one accepted response updates metrics, chart and list together.
   async function init() {
     const settings=await api("/api/settings");state.zone=normalizeZone(settings.timezone);
-    defaults(overviewFilter);defaults(planFilter);
+    defaults(planFilter);
     async function applyPlanFilter(){
       if(q("#plans").dataset.loaded!=="true"){
         await new Promise(resolve=>window.addEventListener("plan-time-tracker:plans-rendered",resolve,{once:true}));
       }
       planFilterReady=true;
-      await loadFilter(planFilter,false);
+      await loadFilter(planFilter);
     }
-    await Promise.all([loadFilter(overviewFilter,true),applyPlanFilter()]);
+    await applyPlanFilter();
   }
   const detail=q("#planDetail");
   let detailEnhancementToken=0;

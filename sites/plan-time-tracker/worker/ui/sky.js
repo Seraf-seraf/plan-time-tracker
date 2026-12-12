@@ -1,5 +1,4 @@
 const paths = {
-  overview: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   plans: 'M9 5h12M9 12h12M9 19h12M2 5l1 1 2-2M2 12l1 1 2-2M2 19l1 1 2-2',
   analytics: 'M4 20v-6m8 6V4m8 16V9',
   settings: 'M3 7h3m5 0h10M3 17h10m5 0h3M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
@@ -10,7 +9,7 @@ function icon(name) {
   return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 }
 
-const views = { overview: 'Обзор', plans: 'Планы', analytics: 'Аналитика', settings: 'Настройки' };
+const views = { plans: 'Планы', analytics: 'Аналитика', settings: 'Настройки' };
 export const masthead = `
   <div class="sky" aria-hidden="true"></div>
   <div class="stars" aria-hidden="true"></div>
@@ -28,7 +27,7 @@ export const masthead = `
     </h1>
     <nav class="nav" aria-label="Разделы">
       ${Object.entries(views).map(([name, label]) =>
-        `<button data-view="${name}" aria-current="${name === 'overview' ? 'page' : 'false'}">${icon(name)}${label}</button>`
+        `<button data-view="${name}" aria-current="${name === 'plans' ? 'page' : 'false'}">${icon(name)}${label}</button>`
       ).join('')}
     </nav>
     <button class="primary" id="newPlan" aria-label="Новый план">${icon('plus')}<span>Новый план</span></button>

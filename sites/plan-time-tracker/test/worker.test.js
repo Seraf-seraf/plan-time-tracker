@@ -542,7 +542,8 @@ test("private UI response has no-store and does not interpolate untrusted databa
   assert.match(response.headers.get("content-security-policy"), /default-src 'none'/);
   assert.match(html, /textContent/);
   assert.doesNotMatch(html, /innerHTML/);
-  assert.match(html, /Фильтр периода/);
+  assert.match(html, /Планы за период/);
+  assert.doesNotMatch(html, /id="view-overview"/);
   assert.match(html, /completedMeasuredN/);
   assert.doesNotMatch(html, /data-refrepo|GitHub|commitPolicy|repositoryId/);
   assert.doesNotMatch(html, /authorIds/);

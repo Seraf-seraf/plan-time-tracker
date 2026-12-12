@@ -75,10 +75,10 @@ try {
   await ok(c, 'SetStepStatus', { stepId, status: 'RUNNING' }, 1);
   c.advance(5400000);
   await page.goto('http://localhost');
-  await page.locator('#active .plan-open').waitFor();
-  await page.locator('#overviewFrom').waitFor();
-  await shot('overview');
-  await page.locator('#active .plan-open').click();
+  await page.locator('#plans [data-status=RUNNING] .plan-open').waitFor();
+  await page.locator('#plans[data-filtered=true]').waitFor();
+  await shot('plans');
+  await page.locator('#plans [data-status=RUNNING] .plan-open').click();
   const card = page.locator('.document-step');
   await card.locator('.step-forecast summary').waitFor();
   assert.equal(await card.count(), 1);
@@ -167,7 +167,7 @@ try {
   await page.locator('.context-card').waitFor();
   const deck=(await page.locator('.deck-controls').boundingBox());
   assert(deck.y>=0 && deck.y<80,'a swipe from a long card reveals the start of the next one');
-  await page.locator('[data-view="overview"]').click();
+  await page.locator('[data-view="plans"]').click();
   await page.getByRole('button', { name: 'Аналитика за месяц', exact: true }).click();
   await byName('Признаки').click();
   await byName('Заполнить признаки').click();

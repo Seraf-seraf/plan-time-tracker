@@ -59,29 +59,10 @@ const previous = name => page.locator(`#${name}Pager [aria-label="Предыду
 try {
   await page.goto("http://localhost");
   await page.locator('#plans[data-filtered="true"]').waitFor({ state: "attached" });
-  assert.equal(await page.locator("#view-overview #overviewFrom").count(), 1);
-  assert.equal(await page.locator("#view-overview .metrics .metric").count() >= 4, true);
-  assert.equal(await page.locator("#overviewPeriodPlans, #planPeriodPlans, #inactivePeriodPlans").count(), 0);
-  assert.deepEqual(await ids("#active [data-plan-id]"), [active]);
-  assert(!((await ids("#recent [data-plan-id]")).includes(active)), "active plans do not reappear in the other list");
-  assert.equal(await previous("recent").isDisabled(), true);
-  assert.equal(await next("recent").isEnabled(), true);
-  const recentFirst = await ids("#recent [data-plan-id]");
-  await next("recent").click();
-  const recentSecond = await ids("#recent [data-plan-id]");
-  assert.equal(recentFirst.length, 4);assert.equal(recentSecond.length, 4);
-  assert.equal(recentFirst.some(id => recentSecond.includes(id)), false);
-  await previous("recent").click();assert.deepEqual(await ids("#recent [data-plan-id]"), recentFirst);
-  const allRecent = [...recentFirst];
-  while (await next("recent").isEnabled()) {
-    await next("recent").click();
-    allRecent.push(...await ids("#recent [data-plan-id]"));
-  }
-  assert.deepEqual(allRecent.slice(-2), [finished, old], "completed plans are last in the secondary list too");
-  while (await previous("recent").isEnabled()) await previous("recent").click();
-  await page.screenshot({ path: resolve(artifacts, "overview-desktop.png"), fullPage: true });
-
-  await page.locator('[data-view="plans"]').click();
+  assert.equal(await page.locator('#view-overview,[data-view="overview"],#recent').count(),0);
+  assert.equal(await page.locator('[data-view="plans"]').getAttribute('aria-current'),'page');
+  assert(await page.locator('#view-plans').isVisible());
+  assert.equal(await page.locator("#view-plans .metrics .metric").count(),4);
   assert.equal(await page.locator("#view-plans #planFrom").count(), 1);
   assert.equal(await page.locator("#view-plans #planMode").count(), 1);
   await page.screenshot({ path: resolve(artifacts, "plans-desktop.png"), fullPage: true });
@@ -129,12 +110,12 @@ try {
 
   // A command refresh must not overwrite a newer filter while its response is delayed.
   const pendingRow = page.locator('#plans>.row').filter({ has: page.getByRole("button", { name: "Запустить", exact: true }) }).first();
-  const overviewTotal = await page.locator('#view-overview .panel:has(#overviewFrom) .metric strong').first().innerText();
+  const periodTotal = await page.locator('#view-plans .plan-period-panel .metric strong').first().innerText();
   const filterHeld = new Promise(resolve => { heldFilterStarted = resolve; });holdNextFilter = true;
   await page.locator("#planMode").selectOption("finished");await filterHeld;
   await pendingRow.getByRole("button", { name: "Запустить", exact: true }).click();
   await page.waitForFunction(() => document.querySelectorAll("#plans>.row").length === 2);
-  await page.waitForFunction(previous => document.querySelector('#view-overview .panel:has(#overviewFrom) .metric strong')?.textContent !== previous, overviewTotal);
+  await page.waitForFunction(previous => document.querySelector('#view-plans .plan-period-panel .metric strong')?.textContent !== previous, periodTotal);
   assert.deepEqual(new Set(await ids("#plans>.row")), new Set([old, finished]));
   assert.equal(await page.locator("#plansPager .pager-page").innerText(), "1 / 1");
   releaseHeldFilter();releaseHeldFilter = null;
@@ -142,13 +123,14 @@ try {
   assert.deepEqual(new Set(await ids("#plans>.row")), new Set([old, finished]), "late responses cannot replace the newest filter");
   await page.locator("#planMode").selectOption("activity");
   await page.waitForFunction(() => document.querySelectorAll("#plans>.row").length === 8);
-  await page.locator('[data-view="overview"]').click();
-  assert((await ids("#active [data-plan-id]")).includes(started));
-  assert(!(await ids("#recent [data-plan-id]")).includes(started));
+  await page.locator("#runningOnly").click();
+  assert((await ids("#plans [data-plan-id]")).includes(started));
+  assert.equal(await page.locator('#plans .row:not([data-status="RUNNING"])').count(),0);
+  await page.locator("#runningOnly").click();
 
   for (const width of [320, 360, 768, 1440]) {
     await page.setViewportSize({ width, height: 1000 });
-    for (const view of ["overview", "plans"]) {
+    for (const view of ["plans"]) {
       await page.locator(`[data-view="${view}"]`).click();
       if (view==="plans" && width<=360) {
         const toggle=page.locator(".period-toggle");
@@ -160,7 +142,7 @@ try {
         assert(await page.locator("#planMode").isHidden());
       }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `${view} overflows at ${width}`);
-      const pager = page.locator(view === "overview" ? "#recentPager" : "#plansPager");
+      const pager = page.locator("#plansPager");
       assert.equal(await pager.locator("button").first().evaluate(node => node.getBoundingClientRect().width >= 44), true);
       const alignment = await pager.evaluate(node => {
         const bounds = node.getBoundingClientRect(), controls = node.querySelector('.pager-controls').getBoundingClientRect(), summary = node.querySelector('.pager-summary').getBoundingClientRect();

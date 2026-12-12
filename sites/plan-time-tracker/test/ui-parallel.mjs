@@ -32,7 +32,7 @@ await page.route("**/*", async route => {
   if (body?.commandType === "PausePlan" && body.payload.planId === PLAN && losePause) { losePause = false;return route.abort("failed"); }
   return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
 });
-const card = id => page.locator('#active .active-plan[data-plan-id="' + id + '"]');
+const card = id => page.locator('#plans .row[data-status=RUNNING][data-plan-id="' + id + '"]');
 const clock = id => card(id).locator(".timer");
 const bState = () => JSON.stringify({ plan: c.db.sqlite.prepare("SELECT * FROM plans WHERE plan_id=?").get(B), intervals: c.db.sqlite.prepare("SELECT * FROM work_intervals WHERE plan_id=?").all(B) });
 try {
@@ -41,6 +41,8 @@ try {
   assert.equal(await page.locator("#plans>.row").count(), 8);
   assert.equal(await page.locator("#plansPager .pager-summary").innerText(), "1–8 из 102");
   assert.equal(await page.locator("#activeCount").innerText(), "2");
+  await page.locator("#runningOnly").click();
+  assert.equal(await page.locator("#plans>.row").count(),2);
   assert.equal(await clock(PLAN).innerText(), "1 ч 32 мин");
   assert.equal(await clock(B).innerText(), "1 ч 2 мин");
   assert.equal(await page.locator("#today").innerText(), "1 ч 32 мин", "daily metric uses server-local day despite clock skew");
@@ -68,13 +70,14 @@ try {
   }, PLAN);
   assert.equal(await page.locator("#planDetail").getAttribute("data-plan-id"), B);assert.equal(await draft.inputValue(), "Несохранённый черновик B");
   await page.locator('[data-view="plans"]').click();
+  await page.locator("#runningOnly").click();
   while (!await page.locator('#plans [data-plan-id="' + PLAN + '"]').count()) {
     const next = page.locator('#plansPager [aria-label="Следующая страница"]');
     assert.equal(await next.isEnabled(), true, "paused plan remains reachable through pagination");
     await next.click();
   }
   await page.locator('#plans [data-plan-id="' + PLAN + '"]').getByRole("button", { name: "Продолжить", exact: true }).click();
-  await page.locator('[data-view="overview"]').click();await card(PLAN).waitFor();
+  await page.locator("#runningOnly").click();await card(PLAN).waitFor();
   // A stale version refreshes A only; B keeps its own current version for the next action.
   await ok(c, "UpdatePlanMetadata", { planId: PLAN, title: "Обновлённый A" }, 3);
   await card(PLAN).getByRole("button", { name: "Пауза", exact: true }).click();

@@ -55,7 +55,7 @@ test("technical check and step creation forms are absent for every plan", async 
 test("period filters keep their metrics and drive the single paginated plan list", async () => {
   const { html, scripts } = await clientScripts();
   assert(scripts[1].includes('planFilter.panel.classList.add("plan-period-panel")'));
-  assert(scripts[1].includes('await loadFilter(planFilter,false)'));
+  assert(scripts[1].includes('await loadFilter(planFilter)'));
   assert(scripts[1].includes('window.addEventListener("plan-time-tracker:plans-rendered"'));
   assert(html.includes(".plan-period-panel>.metrics{margin-top:16px}"));
   assert(!scripts[1].includes('planPeriodPlans'));

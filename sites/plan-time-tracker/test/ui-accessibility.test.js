@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {Script} from 'node:vm';
 import worker from '../worker/index.js';
 async function html(){return (await worker.fetch(new Request('https://tracker.test/',{headers:{'oai-authenticated-user-id':'ui-test-owner'}}),{})).text();}
-test('all four client scripts compile and period filters remain present',async()=>{const source=await html();const scripts=[...source.matchAll(/<script>([\s\S]*?)<\/script>/g)];assert.equal(scripts.length,4);scripts.forEach(([,js])=>new Script(js));assert(source.includes('overviewFilter'));assert(source.includes('plan-time-tracker:period-plans'));assert(!source.includes('repoRefs'));});
+test('all four client scripts compile and period filters remain present',async()=>{const source=await html();const scripts=[...source.matchAll(/<script>([\s\S]*?)<\/script>/g)];assert.equal(scripts.length,4);scripts.forEach(([,js])=>new Script(js));assert(!source.includes('view-overview'));assert(source.includes('plan-time-tracker:period-plans'));assert(!source.includes('repoRefs'));});
 test('responsive forms and keyboard dialog safeguards are delivered',async()=>{const source=await html();for(const marker of ['minmax(min(100%,180px),1fr)','aria-labelledby="modalTitle"',"event.key==='Escape'","event.key!=='Tab'",'modalReturnFocus.focus()','overflow-wrap:anywhere'])assert(source.includes(marker),marker);});
 test('forms prevent duplicate submission and no integration controls are delivered',async()=>{const source=await html();for(const marker of ["form.getAttribute('aria-busy')==='true'","form.removeAttribute('aria-busy')"])assert(source.includes(marker),marker);for(const removed of ['githubStatus','repositoryId','commitPolicy','pushPolicy','SyncRepository'])assert(!source.includes(removed),removed);});
 test('mobile plan cards give titles and actions separate full-width rows',async()=>{const source=await html();assert(source.includes('.row>.plan-open{flex:1 1 100%}'));assert(source.includes('.row>.row-right{width:100%;justify-content:flex-start'));});
@@ -12,7 +12,7 @@ test('Plan detail keeps its 16px gap and intrinsic back-button width',async()=>{
 
 test('period metrics keep scoped gaps and concise accessible copy for date filters and median sample',async()=>{
   const source=await html();
-  for(const marker of ['#view-overview>.panel:has(#overviewFrom)>.metrics{margin-top:16px}','#view-overview>.panel:has(#overviewFrom)>.list{margin-top:16px}','make("label","С")','make("label","По")','from.setAttribute("aria-label","Дата начала периода")','to.setAttribute("aria-label","Дата конца периода")','Завершено планов','Медиана активного времени','formatPlanSample(data.completedMeasuredN)','Малая выборка','Медиана рассчитана по менее чем пяти завершённым планам.','lastTwo>=11&&lastTwo<=14'])assert(source.includes(marker),marker);
+  for(const marker of ['make("label","С")','make("label","По")','from.setAttribute("aria-label","Дата начала периода")','to.setAttribute("aria-label","Дата конца периода")','Завершено планов','Медиана активного времени','formatPlanSample(data.completedMeasuredN)','Малая выборка','Медиана рассчитана по менее чем пяти завершённым планам.','lastTwo>=11&&lastTwo<=14'])assert(source.includes(marker),marker);
   for(const old of ['С даты','По дату','Завершено за период','Медиана полной активности · малая выборка','1 планов'])assert(!source.includes(old),old);
   const scripts=[...source.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([,script])=>script);
   const helper=scripts[1].match(/function formatPlanSample\(count\) \{[\s\S]*?\n  \}/)?.[0];

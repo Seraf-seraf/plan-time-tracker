@@ -122,7 +122,7 @@ function updateVisibility(){
 document.addEventListener("visibilitychange",updateVisibility);
 window.addEventListener("focus",()=>{if(!document.hidden){automaticRefresh();scheduleAutomaticRefresh();}});
 window.addEventListener("plan-time-tracker:view-changed",event=>{
-  if(event.detail?.view==="overview"||event.detail?.view==="plans"){
+  if(event.detail?.view==="plans"){
     clearTimeout(navigationRefreshTimer);
     navigationRefreshTimer=setTimeout(automaticRefresh,250);
   }

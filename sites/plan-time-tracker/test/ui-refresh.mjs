@@ -83,7 +83,7 @@ try {
   failPlans = false;
   await page.locator('#automaticRefreshNotice button').click();
   await page.locator('#automaticRefreshNotice').waitFor({ state: 'detached' });
-  await page.locator('[data-view="overview"]').click();
+  await page.locator('[data-view="plans"]').click();
   await page.waitForTimeout(600);
   const held = new Promise(resolve => { plansHeld = resolve; });
   holdNextPlans = true;
@@ -92,7 +92,7 @@ try {
   const later = await ok(c, 'CreatePlan', { title: 'План после задержанного ответа', planCreatedAt: { precision: 'dateOnly', on: today, timeZone: 'UTC' } });
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   releasePlans();
-  await page.locator('#recent [data-plan-id="' + later.planId + '"]').waitFor({ timeout: 5000 });
+  await page.locator('#plans [data-plan-id="' + later.planId + '"]').waitFor({ timeout: 5000 });
   assert.deepEqual(errors, []);
   console.log('UI refresh navigation passed');
 } finally {

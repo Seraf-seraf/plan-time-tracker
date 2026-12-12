@@ -109,30 +109,26 @@ button:disabled { opacity:.5; cursor:default }
 }
 #newPlan { padding-inline:20px }
 
-#view-overview,#view-deleted,#view-analytics,#view-settings { display:grid; gap:20px }
-.summary { padding:clamp(15px,3.8vw,52px) 6px clamp(15px,3.8vw,52px); text-shadow:0 3px 25px #060918 }
-.summary h2 { font-size:16px; color:#d5d9ec; font-weight:500; letter-spacing:.01em }
-.summary strong { font:500 clamp(54px,6.6vw,88px)/1.16 var(--digits); letter-spacing:-.055em; display:block; margin:9px 0 13px }
-.summary p { color:var(--muted); font-size:15px; display:flex; align-items:center; gap:6px }
-.summary p::before { content:"✓"; color:#86efda; border:1px solid currentColor; border-radius:50%; width:17px; height:17px; display:grid; place-content:center; font-size:12px; margin-right:4px }
-#count { color:var(--text) }
+#view-deleted,#view-analytics,#view-settings { display:grid; gap:20px }
+
 .panel { padding:var(--space) }
-.current,.recent { padding-block:24px }
-.current h2,.recent h2 { display:flex; align-items:center; gap:11px; font-size:19px; margin-bottom:12px }
+
+.row { display:flex; align-items:center; gap:16px; padding:16px 0; flex-wrap:wrap }
+.row:last-child { padding-bottom:0 }
+.timer { font-weight:600; color:#8cebd7; font-variant-numeric:tabular-nums }
+.daily-time { color:#d5d9ec; font-size:14px; padding:10px 16px; border-radius:24px; background:#0b1026d9 }
+.daily-time strong { color:var(--text); font-weight:550 }
+#view-plans>.toolbar { align-items:center; gap:10px }
+#runningOnly { display:flex; align-items:center; gap:8px; background:#0b1026a8 }
+#runningOnly[aria-pressed=true] { border-color:#8cebd7; color:#8cebd7 }
 #activeCount { font:500 14px/24px var(--digits); border-radius:16px; padding:0 9px; color:#a0f4e3; background:#63f1c81a }
-#active>p,.list>p { padding:8px 0 4px }
-.active-plan,.row { display:flex; align-items:center; gap:16px; padding:16px 0; flex-wrap:wrap }
-.row+.row,.active-plan+.active-plan,.analytics-plan+.analytics-plan { border-top:1px solid var(--line) }
-.active-plan:last-child,.row:last-child { padding-bottom:0 }
-.active-plan { display:grid; grid-template-columns:1fr auto auto; gap:4px 26px; padding:10px 0 20px; color:var(--text) }
-.active-plan .timer { grid-column:2; grid-row:1/3; font:500 26px var(--digits); letter-spacing:-.04em; font-variant-numeric:tabular-nums }
-.active-plan .timer::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:#74f6ce; box-shadow:0 0 12px #73f5ce99; vertical-align:middle; margin-right:12px }
-.active-plan .muted { grid-column:1; grid-row:2 }
-.active-plan .actions { grid-column:3; grid-row:1/3 }
-.active-plan h3 { font-size:20px }
+.list>p { padding:8px 0 4px }
+
+.row+.row,.analytics-plan+.analytics-plan { border-top:1px solid var(--line) }
+
 .plan-open,.tracker-card-toggle { padding:0; background:none; border:0; box-shadow:none; text-align:left; font-size:inherit; color:inherit; line-height:1.35 }
 .plan-open { display:grid; gap:4px; flex:1 1 220px }
-.active-plan .plan-open { min-height:30px }
+
 .plan-open:hover:not(:disabled),.tracker-card-toggle:hover:not(:disabled) { background:transparent; color:var(--accent) }
 .row-meta { font-weight:400; font-size:13px }
 .row-title { font-weight:550; color:inherit }
@@ -275,8 +271,6 @@ dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:12px
   margin:16px 0;
 }
 .plan-period-panel>.metrics{margin-top:16px}
-#view-overview>.panel:has(#overviewFrom)>.metrics{margin-top:16px}
-#view-overview>.panel:has(#overviewFrom)>.list{margin-top:16px}
 .period-filter .metrics { margin-bottom:0 }
 .metric,.atlm-metric,.model-fact,.atlm-engine-method { display:flex; flex-direction:column; gap:5px; background:#bcb9ff0a; padding:16px; border-radius:16px }
 .metric strong,.atlm-metric strong,.atlm-point { color:#eeeaff; font-size:21px; line-height:1.28; font-weight:550; letter-spacing:-.02em }
@@ -327,8 +321,7 @@ dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:12px
   .top { gap:8px }
   #newPlan { padding:0; width:46px; height:46px }
   #newPlan span { display:none }
-  .active-plan { grid-template-columns:1fr auto }
-  .active-plan .actions { grid-column:1/-1; grid-row:3; margin-top:12px }
+
   .model-table,.model-table tbody,.model-table tr { display:block; width:100% }
   .model-table thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
   .model-table tr { margin-bottom:12px; border-radius:16px; background:#b6baff0a; padding:8px }
@@ -351,14 +344,13 @@ dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:12px
   }
   .nav button { flex:1; font-size:11px; flex-direction:column; gap:5px; padding:8px 0; border-radius:34px }
   .nav button svg { display:block; width:20px; height:20px }
-  .summary { padding:22px 3px 28px }
-  .summary strong { font-size:clamp(42px,10vw,62px); margin-block:8px }
-  .summary p,.summary h2 { font-size:14px }
+
   .toast { bottom:94px }
   .settings-grid { grid-template-columns:1fr }
-  #view-overview,#view-deleted,#view-analytics,#view-settings,.settings-grid { gap:14px }
+  #view-deleted,#view-analytics,#view-settings,.settings-grid { gap:14px }
   .plan-period-panel { padding:8px 18px }
   .plan-period-panel>h2,.period-toggle[aria-expanded="false"]~* { display:none }
+  .daily-time { order:1; padding:0; background:none; text-shadow:0 1px 5px #020415; flex-basis:100% }
   .period-toggle {
     display:grid; grid-template-columns:1fr auto; align-items:center; gap:4px 8px;
     width:100%; text-align:left; padding:8px 0; background:none; box-shadow:none; border:none; border-radius:10px;
@@ -391,20 +383,16 @@ dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:12px
 }
 @media (max-width:600px) {
   :root { --radius:22px; --space:18px }
-  .current,.recent { padding-block:19px }
-  .active-plan { gap:6px 12px }
-  .active-plan h3 { font-size:18px; grid-column:1/-1 }
-  .active-plan .timer { font-size:19px; grid-row:2 }
-  .active-plan .muted { font-size:13px }
+
   .row { gap:12px }
   .row>.plan-open{flex:1 1 100%}
   .row>.row-right{width:100%;justify-content:flex-start}
-  .row>.row-right,.active-plan>.actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+  .row>.row-right { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
   .row-right .badge { grid-column:1/-1; justify-self:start }
-  :is(.row-right,.active-plan>.actions)>button { width:100%; padding:8px; font-size:14px }
-  :is(.row-right,.active-plan>.actions)>button:last-child:nth-of-type(odd) { grid-column:1/-1 }
-  .row-right .delete-action,.active-plan .delete-action { background-color:#ffa2bb06; color:#f8bcce; width:auto }
-  :is(.row-right,.active-plan) .delete-action::before { display:none }
+  .row-right>button { width:100%; padding:8px; font-size:14px }
+  .row-right>button:last-child:nth-of-type(odd) { grid-column:1/-1 }
+  .row-right .delete-action { background-color:#ffa2bb06; color:#f8bcce; width:auto }
+  .row-right .delete-action::before { display:none }
   .toolbar>.field { flex:1 1 100% }
   .toolbar>.primary { width:100% }
   .metric,.atlm-metric { padding:12px }
@@ -422,7 +410,7 @@ dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:12px
   .compact-forecast:not(:has(button)) { padding-right:16px }
 }
 @media (max-width:360px) {
-  .row>.row-right,.active-plan>.actions { grid-template-columns:1fr }
+  .row>.row-right { grid-template-columns:1fr }
   .deck-controls h3 { font-size:13px; padding:0; flex:1 }
   .deck-controls h3>span:first-child { display:none }
   .short-position { display:inline }

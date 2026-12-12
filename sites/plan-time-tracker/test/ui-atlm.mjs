@@ -101,7 +101,7 @@ const hold = matches => {
   return gate;
 };
 const open = async id => {
-  await page.locator('[data-view="overview"]').click();
+  await page.locator('[data-view="plans"]').click();
   await page.locator('[data-plan-id="' + id + '"] .plan-open').first().click();
   await forecast().waitFor();
   await page.waitForFunction(id => document.querySelector('.atlm-plan-estimate')?.dataset.planId === id && !document.querySelector('.atlm-plan-estimate')?.hasAttribute('aria-busy'), id);
