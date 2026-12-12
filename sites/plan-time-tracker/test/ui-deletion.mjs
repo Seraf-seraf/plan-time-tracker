@@ -119,6 +119,11 @@ try {
         await page.locator('[data-view="settings"]').click();
         await page.locator("#openDeleted").click();
       } else await page.locator('[data-view="' + view + '"]').click();
+      if (view !== "deleted") {
+        // Let the debounced navigation refresh finish replacing the cards before measuring them.
+        await page.clock.runFor(300);
+        await page.waitForLoadState("networkidle");
+      }
       if (view === "deleted") await page.waitForFunction(() => document.querySelectorAll("#deleted>.row").length === 103);
       const geometry = await page.locator('#view-' + view).evaluate((root) => {
         const failures = [];

@@ -150,6 +150,15 @@ try {
     await page.setViewportSize({ width, height: 1000 });
     for (const view of ["overview", "plans"]) {
       await page.locator(`[data-view="${view}"]`).click();
+      if (view==="plans" && width<=360) {
+        const toggle=page.locator(".period-toggle");
+        assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+        assert(await page.locator("#plans .plan-open").first().evaluate(el => el.getBoundingClientRect().bottom<500));
+        await toggle.click();
+        assert(await page.locator("#planMode").isVisible());
+        await toggle.click();
+        assert(await page.locator("#planMode").isHidden());
+      }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `${view} overflows at ${width}`);
       const pager = page.locator(view === "overview" ? "#recentPager" : "#plansPager");
       assert.equal(await pager.locator("button").first().evaluate(node => node.getBoundingClientRect().width >= 44), true);

@@ -1,3 +1,4 @@
+import { featureEditor } from './feature-editor.js';
 import { atlmEnginesScript } from './atlm-engines.js';
 
 export const UI_ATLM = String.raw`(()=>{
@@ -10,8 +11,6 @@ export const UI_ATLM = String.raw`(()=>{
   const count=value=>Number.isSafeInteger(value)&&value>=0?value:0;
   const reasons={METHOD_FORECAST_NOT_RECORDED:"Прогноз метода не был записан",ASSESSMENT_REQUIRED:"До первого запуска не сохранены исходные признаки.",ASSESSMENT_INCOMPLETE:"Заполните обязательные поля оценки.",ASSESSMENT_INVALID:"Исправьте ошибки в оценке.",ASSESSMENT_SCHEMA_OUTDATED:"Требуется оценка по актуальной схеме.",ASSESSMENT_CONTEXT_CHANGED:"Требования или признаки изменились. Обновите оценку.",AVAILABLE:"Модель успешно обучена.",MISSING_REQUIRED_FEATURES:"Нужны признаки задачи.",HISTORY_RESET:"Нет нового прогноза для ранее начатого плана.",TRAINING_TIME_BUDGET:"Обучение не завершилось в отведённое время.",COLLECTING_DATA:"Пока недостаточно проверенных завершённых планов.",INCOMPLETE_FEATURES:"Для прогноза не хватает исходных сведений о задаче.",UNSUPPORTED_CATEGORY:"В накопленной истории ещё нет опыта для этого вида задачи.",MODEL_INVALIDATED:"Исходные данные модели изменились; требуется пересборка.",INVALID_PREDICTION:"Модель не смогла получить корректную оценку.",UNSUPPORTED_FORECAST_SCOPE:"Прогноз доступен для полного плана до первого запуска.",DATASET_LIMIT_REACHED:"Накопленные данные сохранены, но превышен текущий предел обучения.",RANK_DEFICIENT:"Данных пока недостаточно для независимой оценки влияния признаков.",MODEL_CAPACITY_LIMIT:"Превышен ресурсный предел числа коэффициентов модели. История сохранена.",INSUFFICIENT_DATA:"Пока недостаточно пригодных данных для обучения и проверки.",INSUFFICIENT_VALIDATION:"Пока недостаточно случаев для проверки новой модели.",INSUFFICIENT_EVALUATION_CASES:"В последней попытке не хватило проверочных сравнений. Новая версия допускает ранний прогноз с неподтверждённым качеством.",INSUFFICIENT_INCUMBENT_CASES:"Для замены действующей модели недостаточно независимых сравнений с ней.",MEDIAN_BASELINE_BETTER:"Новая модель ошибается сильнее обычной медианы прошлых длительностей.",MEDIAN_BASELINE_NOT_WORSE:"Медиана прошлых длительностей не хуже проверенных обучаемых способов. Новая обученная модель не активирована.",CANDIDATE_COVERAGE_WORSE:"Новая модель даёт прогноз для меньшей доли задач, чем действующая.",CANDIDATE_MAE_WORSE:"Средняя ошибка новой модели выше, чем у действующей.",SNAPSHOT_INVALIDATED:"Исходные данные изменились; подготовлена новая попытка обучения.",LEASE_EXPIRED:"Предыдущая обработка не завершилась вовремя; её состояние сохранено.",TRAINING_EXECUTION_FAILED:"Во время обучения произошёл технический сбой.",SOURCE_UNAVAILABLE:"Источник данных временно недоступен.",INVALID_ESTIMATION_SOURCE:"Сохранённый источник оценки не удалось проверить.",AVAILABLE:"Модель успешно обучена.",
     MISSING_FEATURES:"До первого запуска не сохранены исходные признаки.",INVALID_FEATURES:"Исходные признаки не соответствуют схеме.",PLAN_DELETED:"План удалён.",PLAN_NOT_COMPLETED:"План ещё не завершён.",RESULT_NOT_VERIFIED:"Результат и обязательные проверки не подтверждены.",SCOPE_CHANGED:"После начала изменился объём задачи.",INCOMPLETE_MEASUREMENT:"Нет полного подтверждённого измерения активного времени."};
-  const style=make("style");style.textContent=".atlm-panel{min-width:0;overflow-wrap:anywhere}.atlm-panel p{margin:9px 0}.atlm-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}.atlm-heading h2,.atlm-heading h3{margin:0}.atlm-panel button{min-height:44px;white-space:normal}.atlm-controls{display:flex;gap:8px;flex-wrap:wrap}.atlm-point{font-size:1.35rem;font-weight:700;color:var(--ink)}.atlm-plan-estimate{margin:18px 0;padding:16px;border:1px solid var(--line-strong,var(--line));border-radius:var(--radius,10px);background:var(--paper-3,var(--panel))}.atlm-note{color:var(--ink-2,var(--muted));font-size:.9rem}.atlm-stale{border-left:3px solid var(--amber,var(--amber));padding-left:10px}.atlm-range-text,.atlm-fact{font-variant-numeric:tabular-nums}.atlm-scale{height:14px;position:relative;margin:18px 6px;background:var(--paper-2);border-radius:8px}.atlm-band{position:absolute;height:8px;top:3px;background:var(--amber);border-radius:8px}.atlm-marker,.atlm-fact-marker{position:absolute;top:0;height:14px;border-left:3px solid var(--ink)}.atlm-fact-marker{border-color:var(--blue)}.atlm-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:1px;background:var(--line);border:1px solid var(--line)}.atlm-metric{display:grid;gap:8px;padding:12px;background:var(--paper-2)}.atlm-metric strong{font-variant-numeric:tabular-nums}.atlm-metrics-help{margin:16px 0}.atlm-table-wrap{max-width:100%;overflow-x:auto}.atlm-table-wrap table{width:100%;border-collapse:collapse;text-align:left;font-size:.9rem}.atlm-table-wrap th,.atlm-table-wrap td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}.atlm-panel summary{min-height:44px;display:flex;align-items:center;cursor:pointer}.atlm-panel summary::before{content:'▸';margin-right:6px}.atlm-panel details[open]>summary::before{content:'▾'}.atlm-table-wrap:focus-visible{outline:3px solid var(--amber-text);outline-offset:2px}.atlm-features{margin-top:16px}.atlm-features dl{display:grid;grid-template-columns:minmax(8rem,1fr) minmax(0,2fr);gap:6px 12px}.atlm-features dd{margin:0}.atlm-features h4{margin:14px 0 4px}@media(max-width:390px){.atlm-heading{align-items:flex-start}.atlm-controls{width:100%}.atlm-controls button{flex:1 1 100%}}";document.head.append(style);
-  style.textContent += ".atlm-feature-hint,.atlm-feature-reason{display:block;color:var(--ink-2,var(--muted));font-size:.85rem;line-height:1.4;margin-top:3px}.atlm-features dl{row-gap:14px}@media(max-width:600px){.atlm-features dl{grid-template-columns:1fr;gap:4px}.atlm-features dd{margin-bottom:12px}}";
   let planToken=0,planAbort=null;
   async function api(path,options={}){
     const response=await fetch(path,{cache:"no-store",...options,headers:{"content-type":"application/json",...options.headers}});
@@ -42,10 +41,6 @@ export const UI_ATLM = String.raw`(()=>{
     if(Number.isSafeInteger(actual)){const fact=make("span",null,"atlm-fact-marker");fact.style.left=(100*actual/max)+"%";scale.append(fact);}
     target.append(scale);
   }
-  function addTaskFeatures(target,task,failed,retry){
-    const details=make("details",null,"atlm-features");details.append(make("summary","Признаки"));
-    if(failed){details.append(make("p","Не удалось загрузить признаки.","error"),button("Повторить загрузку признаков",retry));target.append(details);return;}
-    if(!task){details.append(make("p","Нужны признаки.","atlm-note"));target.append(details);return;}
     const groups=[
       ["Работа",["workUnits","doneBoundary","reuseLevel"]],
       ["Изменения",["components","contracts","systemBoundaries","migrationEntities","dataVolumeBand"]],
@@ -72,6 +67,11 @@ export const UI_ATLM = String.raw`(()=>{
       verificationReadiness:{READY:"Готовы",ADAPT:"Нужно доработать",CREATE:"Нужно создать",NONE_REQUIRED:"Не требуются"},environmentReadiness:{READY:"Готова",SETUP_KNOWN:"Нужна известная настройка",BLOCKED:"Работа в среде заблокирована"},accessReadiness:{AVAILABLE:"Есть",MISSING:"Нет необходимых доступов"},
       "execution.mode":{AI_AGENT:"ИИ-агент",HUMAN:"Человек",HYBRID:"Человек и ИИ-агент"},"execution.environmentId":{local:"Локальная",cloud_workspace:"Облачная рабочая среда"},"execution.codebaseFamiliarity":{NOT_READ:"Код не изучен",MAPPED:"Структура кода изучена",PRIOR_VERIFIED_WORK:"Есть ранее проверенная работа с кодом"}
     };
+  ${featureEditor}
+  function addTaskFeatures(target,task,failed,retry){
+    const details=make("details",null,"atlm-features");details.append(make("summary","Признаки"));
+    if(failed){details.append(make("p","Не удалось загрузить признаки.","error"),button("Повторить загрузку признаков",retry));target.append(details);return;}
+    if(!task){details.append(make("p","Нужны признаки.","atlm-note"));target.append(details);return;}
     const empty={components:"Изменений компонентов нет",contracts:"Изменений контрактов нет",systemBoundaries:"Интеграции не требуются",migrationEntities:"Миграция не требуется",learningTargets:"Технологий для изучения нет",verificationKinds:"Проверки не требуются",verificationScenarios:"Сценариев нет",deploymentTargets:"Развёртывание не требуется"};
     const read=path=>path.split(".").reduce((value,key)=>value?.[key],task);
     const changes={CREATE:"создать",MODIFY:"изменить",REMOVE:"удалить",ADD:"добавить",COMPATIBLE:"совместимое изменение",BREAKING:"несовместимое изменение",USE:"использовать",CHANGE:"изменить"};
@@ -99,40 +99,58 @@ export const UI_ATLM = String.raw`(()=>{
     }
     target.append(details);
   }
-  function renderStepEstimate(body,data) {
-    const notes={SEQUENTIAL:"последовательно",GROUPS:"группы с учётом перекрытий",UNKNOWN:"порядок не указан"};
-    const missing={NO_ACTIVE_STEP_MODEL:"нет активной модели этапов",RANK_DEFICIENT:"в матрице признаков зависимые столбцы",
-      MISSING_STEP_FORECAST:"нет прогноза для части этапов",UNKNOWN_SCHEDULE:"порядок не указан",
-      NO_EMPIRICAL_STEP_CALIBRATION:"недостаточно данных для эмпирического интервала",NO_PLAN_INTERVAL_CALIBRATION:"интервал плана не калиброван"};
-    const readable=e=>Number.isSafeInteger(e?.pointMs)?minutes(e.pointMs):(missing[e?.reason]||e?.reason||"нет данных");
-    const aggregate=data.serverEstimation;
-    body.append(make("p",(data.source==="FROZEN_INPUT"?"Исходный прогноз — ":"Прогноз плана — ")+readable(aggregate),"atlm-point"));
-    body.append(make("p","Расписание — "+notes[data.schedule.mode]+". Основной метод — Ridge.","atlm-note"));
-    if(aggregate.pointMs===null&&Number.isSafeInteger(aggregate.lowerBoundMs))body.append(make("p",
-      "Границы по расписанию — "+minutes(aggregate.lowerBoundMs)+" – "+minutes(aggregate.upperBoundMs),"atlm-note"));
-    if(data.remaining)body.append(make("p","Остаток — "+readable(data.remaining),"atlm-step-remaining"));
-    if(data.assessmentReadiness)body.append(make("p","Размечено этапов "+data.assessmentReadiness.readyCount+" из "+data.assessmentReadiness.stepCount,"atlm-readiness"));
-    body.append(make("p","Обучение охватило "+data.trainingSteps+" этапов и "+data.trainingPlans+" независимых планов.","atlm-note"));
-    const byId=new Map((data.remaining?.steps||[]).map(r=>[r.stepId,r]));
-    const group=make("div",null,"atlm-step-forecasts");
-    for(const step of data.steps){
-      const card=make("details"), measured=byId.get(step.stepId);
-      card.append(make("summary",step.title+" · "+readable(step)));
-      const methods=make("dl");
-      for(const [engine,label] of [["OLS","OLS"],["RIDGE","Ridge · основной"],["BAYESIAN","Bayesian"]])
-        methods.append(make("dt",label),make("dd",readable(step.forecastsByEngine[engine])));
-      card.append(methods);
-      if(measured)card.append(make("p","Активное время — "+(measured.stepActiveMs===null?"нет замера":minutes(measured.stepActiveMs))+
-        ". Остаток — "+readable(measured)+(measured.exhausted?". Исходный прогноз исчерпан.":".")));
-      const interval=step.interval;
-      card.append(make("p",interval?.status==="AVAILABLE"?"Эмпирический интервал "+Math.round(interval.nominalCoverage*100)+"% — "+
-        minutes(interval.lowerMs)+" – "+minutes(interval.upperMs):"Эмпирический интервал — "+(missing[interval?.reason]||"нет данных"),"atlm-note"));
-      group.append(card);
+  let displayedForecast;
+  const missing={
+    NO_ACTIVE_STEP_MODEL:"нет активной модели этапов", MODEL_SOURCES_CHANGED:"данные модели изменились",
+    RANK_DEFICIENT:"зависимые признаки", MISSING_STEP_FORECAST:"не все этапы оценены",
+    ASSESSMENT_REQUIRED:"нет признаков", ASSESSMENT_CONTEXT_CHANGED:"требования изменились",
+    UNKNOWN_SCHEDULE:"порядок не указан", NO_EMPIRICAL_STEP_CALIBRATION:"недостаточно данных для интервала"
+  };
+  function readable(point){
+    return Number.isSafeInteger(point?.pointMs)?minutes(point.pointMs):(missing[point?.reason]||point?.reason||"нет данных");
+  }
+  function showCardForecast(){
+    const data=displayedForecast,card=planRoot.querySelector(".document-step");
+    if(!card||!data||data.planId!==planRoot.dataset.planId)return;
+    const step=(data.current??data).steps.find(s=>s.stepId===card.dataset.stepId);
+    if(!step)return;
+    const measure=data.remaining?.steps.find(s=>s.stepId===step.stepId);
+    const target=card.querySelector(".step-forecast");
+    const more=make("details"),methods=make("dl");
+    const fact=measure?.stepActiveMs==null?"":" · Факт "+minutes(measure.stepActiveMs);
+    more.append(make("summary","Прогноз · "+readable(step)+fact));
+    for(const [engine,label] of atlmEngineLabels){
+      methods.append(make("dt",label+(engine==="RIDGE"?" · основной":"")),make("dd",readable(step.forecastsByEngine[engine])));
     }
-    body.append(group);
+    const original=data.steps.find(s=>s.stepId===step.stepId);
+    if(original?.revision!==step.revision)methods.append(make("dt","При запуске"),make("dd",readable(original)));
+    if(measure)methods.append(make("dt","Остаток"),make("dd",readable(measure)+(measure.exhausted?" · прогноз исчерпан":"")));
+    const interval=step.interval;
+    more.append(methods,make("p",interval?.status==="AVAILABLE"?"Интервал "+Math.round(interval.nominalCoverage*100)+"% · "+
+      minutes(interval.lowerMs)+" – "+minutes(interval.upperMs):missing[interval?.reason]||"Нет данных для интервала","atlm-note"));
+    target.replaceChildren(more);
+  }
+  window.addEventListener("plan-time-tracker:card",showCardForecast);
+  function renderStepEstimate(body,data) {
+    displayedForecast=data;
+    const current=data.current??data,aggregate=current.serverEstimation;
+    const notes={SEQUENTIAL:"последовательно",GROUPS:"с учётом перекрытий",UNKNOWN:"порядок не указан"};
+    const details=make("details");
+    const remaining=Number.isSafeInteger(data.remaining?.pointMs)?" · Остаток "+readable(data.remaining):"";
+    const value=aggregate.reason==="MISSING_STEP_FORECAST" && current.steps.every(s=>s.reason==="NO_ACTIVE_STEP_MODEL")
+      ? "нет активной модели" : readable(aggregate);
+    details.append(make("summary","Прогноз плана · "+value+remaining));
+    if(data.current)details.append(make("p","При запуске · "+readable(data.serverEstimation)));
+    details.append(make("p","Ridge · "+notes[data.schedule.mode]+". В обучении на момент расчёта — "+data.trainingSteps+" этапов, "+data.trainingPlans+" планов.","atlm-note"));
+    if(aggregate.pointMs===null&&Number.isSafeInteger(aggregate.lowerBoundMs))details.append(make("p",
+      "Границы по расписанию — "+minutes(aggregate.lowerBoundMs)+" – "+minutes(aggregate.upperBoundMs),"atlm-note"));
+    if(data.assessmentReadiness)details.append(make("p","Размечено этапов "+data.assessmentReadiness.readyCount+" из "+data.assessmentReadiness.stepCount,"atlm-readiness"));
+    body.append(details);
+    showCardForecast();
   }
   async function loadPlan(planId,retry=0){
     if(!planId||planRoot.dataset.planId!==planId)return;
+    displayedForecast=null;
     const token=++planToken;planAbort?.abort();planAbort=new AbortController();
     planRoot.querySelector(".atlm-plan-estimate")?.remove();
     if(planRoot.dataset.deleted==="true")return;
@@ -153,6 +171,10 @@ export const UI_ATLM = String.raw`(()=>{
       if(data.forecastAvailability?.canRefreshSaved===false)refresh.remove();
       if(data.forecastAvailability?.canRefreshSaved===true&&planRoot.dataset.planStatus==="PLANNED"&&!refresh.isConnected)toolbar.append(refresh);
       if(data.observationUnit==="STEP"){
+        panel.classList.add("compact-forecast");
+        heading.className="visually-hidden";
+        refresh.textContent="↻";
+        refresh.setAttribute("aria-label","Обновить прогноз");
         renderStepEstimate(body,data);
         return;
       }
@@ -387,5 +409,6 @@ export const UI_ATLM = String.raw`(()=>{
   });
   window.addEventListener("plan-time-tracker:plan-will-render", () => { planToken++; planAbort?.abort(); });
   window.addEventListener("plan-time-tracker:plan-rendered", event => loadPlan(event.detail?.planId));
+  window.addEventListener("plan-time-tracker:forecast-refresh",()=>loadPlan(planRoot.dataset.planId));
   window.addEventListener("pagehide", () => { cancelQuality(); planAbort?.abort(); });
 })();`;

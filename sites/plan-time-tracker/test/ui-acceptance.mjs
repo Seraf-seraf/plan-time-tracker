@@ -47,6 +47,10 @@ try {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, view + " overflows at " + width);
       if (width <= 390 && (view === "overview" || view === "plans")) {
         const panel = page.locator('#view-' + view + ' .period-filter');
+        if (view === 'plans') {
+          await panel.locator('.period-toggle').click();
+          assert(await panel.locator('#planFrom').isVisible());
+        }
         const bounds = await panel.evaluate(node => {
           const panelRect = node.getBoundingClientRect();
           return [panelRect.left, panelRect.right, ...Array.from(node.querySelectorAll('.toolbar, .field, input, select, .metrics, .metric, button'), child => {
@@ -55,6 +59,7 @@ try {
           })];
         });
         assert(bounds[0] >= 0 && bounds[1] <= width && bounds.slice(2).every(overflow => overflow <= 1), view + ' filter content fits at ' + width);
+        if (view === 'plans') await panel.locator('.period-toggle').click();
       }
     }
     widths.push(width);
@@ -114,7 +119,7 @@ try {
   const retried = posts.filter(post => post.commandType === "UpdatePlanMetadata").at(-1);
   assert.deepEqual(retried, original, "unknown outcome retries the exact envelope");
   assert.equal(c.db.sqlite.prepare("SELECT COUNT(*) AS n FROM command_receipts WHERE command_type='UpdatePlanMetadata' AND outcome_code='OK'").get().n, 1);
-  await page.locator("#planDetail>p").filter({hasText:"Saved before lost acknowledgment"}).waitFor();
+  await page.locator("#planDetail .context-card").filter({hasText:"Saved before lost acknowledgment"}).waitFor();
   await page.locator('[data-tracker-panel]').waitFor();
   assert.equal(await page.locator('[data-tracker-form="create-step"]').count(),0);
   assert.equal(c.db.sqlite.prepare("SELECT COUNT(*) AS n FROM work_intervals").get().n, 0);

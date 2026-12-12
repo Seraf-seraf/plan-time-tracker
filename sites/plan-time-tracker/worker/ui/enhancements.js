@@ -26,7 +26,7 @@ export const UI_ENHANCEMENTS = String.raw`(()=> {
     toolbar.append(fromWrap,toWrap,modeWrap,apply);
     const stats=make("div",null,"metrics");
     panel.append(heading,toolbar,stats);
-    target.prepend(panel);
+    if(id==="overview")target.append(panel);else target.prepend(panel);
     return {panel,from,to,mode,apply,stats};
   }
   const overview=q("#view-overview");
@@ -36,6 +36,18 @@ export const UI_ENHANCEMENTS = String.raw`(()=> {
   overviewHeading.textContent="Показатели периода";
   const planFilter=addFilterPanel(q("#view-plans"),"plan","Планы за период");
   planFilter.panel.classList.add("plan-period-panel");
+  const periodToggle=make("button",null,"period-toggle");
+  const periodDates=make("span");
+  periodToggle.type="button";
+  periodToggle.setAttribute("aria-controls","plan-filter-fields plan-filter-metrics");
+  periodToggle.setAttribute("aria-expanded","false");
+  periodToggle.append(make("strong","Фильтр планов"),periodDates);
+  planFilter.panel.querySelector(".toolbar").id="plan-filter-fields";
+  planFilter.stats.id="plan-filter-metrics";
+  planFilter.panel.prepend(periodToggle);
+  periodToggle.addEventListener("click",()=>{
+    periodToggle.setAttribute("aria-expanded",String(periodToggle.getAttribute("aria-expanded")!=="true"));
+  });
   const filterRequestIds=new WeakMap();
   function formatPlanSample(count) {
     const n=Number(count)||0,lastTwo=n%100;
@@ -76,6 +88,9 @@ export const UI_ENHANCEMENTS = String.raw`(()=> {
     filter.applied=selection;
     renderMetrics(filter.stats,data);
     if(overviewMode)return data;
+    const shortDate=day=>day.split("-").reverse().join(".");
+    periodDates.textContent=(selection.mode==="finished"?"Завершённые":"Активность")+" · "+
+      shortDate(selection.from)+" – "+shortDate(selection.to);
     const rows=selection.mode==="finished"
       ? data.plans.filter(p=>p.status==="COMPLETED"&&p.finishedAt>=data.period.startMs&&p.finishedAt<data.period.endMs)
       : data.plans.filter(p=>p.activeInPeriodMs>0);

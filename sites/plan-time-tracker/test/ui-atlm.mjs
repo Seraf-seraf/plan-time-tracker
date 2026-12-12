@@ -244,6 +244,8 @@ try {
     for(const width of [320,1440]){
       await page.setViewportSize({width,height:1100});
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      const titleWidth=await forecast().locator('.atlm-heading h3').evaluate(el=>el.clientWidth);
+      assert(titleWidth>=210, 'forecast title has room for whole words');
       await page.screenshot({path:resolve(artifacts,'atlm-hybrid-'+engine.toLowerCase()+'-'+width+'.png'),fullPage:true});
     }
   }
@@ -592,13 +594,13 @@ try {
   await ok(c,'RecordAssessment',stageInput,0);await ok(c,'StartPlan',{planId:stagePlan},0);
   await ok(c,'SetStepStatus',{stepId,status:'RUNNING'},1);c.advance(60000);
   await page.reload();await open(stagePlan);
-  await forecast().getByText(/Исходный прогноз/).first().waitFor();
-  const stageCard=forecast().locator('.atlm-step-forecasts details');
+  await forecast().getByText(/Прогноз плана/).first().waitFor();
+  const stageCard=page.locator('.document-step .step-forecast details');
   await stageCard.locator('summary').click();
-  assert.match(await stageCard.innerText(),/Активное время — 1 мин/);
+  assert.match(await stageCard.innerText(),/Факт 1 мин/);
   assert.match(await stageCard.innerText(),/Ridge · основной/);
   assert.match(await stageCard.innerText(),/нет активной модели этапов/);
-  await forecast().screenshot({path:resolve(artifacts,'step-forecast.png')});
+  await stageCard.screenshot({path:resolve(artifacts,'step-forecast.png')});
   assert.deepEqual(errors, []);
   console.log('Forecasts, STEP facts, and read-only model overview: browser checks passed.');
 } finally {

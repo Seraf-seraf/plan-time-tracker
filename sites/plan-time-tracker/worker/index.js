@@ -27,7 +27,7 @@ function createWorker(clock) {
             'content-type': 'text/html; charset=utf-8',
             'cache-control': 'private, no-store',
             'content-security-policy':
-              "default-src 'none'; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+              "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
             'x-content-type-options': 'nosniff',
             'referrer-policy': 'no-referrer',
             'x-frame-options': 'DENY',

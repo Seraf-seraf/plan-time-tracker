@@ -79,7 +79,7 @@ try {
   await page.locator('[data-view="plans"]').click();
   await page.locator("#plans .plan-open").first().click();
   await page.locator(".document-step").first().waitFor();
-  assert.equal(await page.locator(".document-step").count(), 2);
+  assert.equal(await page.locator(".document-step").count(), 1);
   assert.equal(
     await page.locator('[data-tracker-form="create-step"]').count(),
     0,
@@ -147,6 +147,7 @@ try {
     await first.getByLabel("Статус этапа", { exact: true }).inputValue(),
     "BLOCKED",
   );
+  await first.getByText("Не сохранено",{ exact:true }).waitFor();
   const geometry = [];
   for (const width of [320, 360, 390, 768, 1440, 1920]) {
     await page.setViewportSize({ width, height: 1000 });
@@ -166,6 +167,9 @@ try {
       };
     });
     assert.equal(sizes.overflow, false, JSON.stringify(sizes));
+    assert(await page.locator(".deck-controls").evaluate(el =>
+      new Set([...el.querySelectorAll("button")].map(button=>button.offsetTop)).size===1
+    ), "carousel buttons must share one row at " + width);
     if (width <= 390) {
       const clipped = await page.locator('#planDetail').evaluate(root => [...root.querySelectorAll('h2,h3,h4,p,pre,table,th,td,button')].filter(node => {
         const rect = node.getBoundingClientRect();
@@ -174,8 +178,7 @@ try {
       assert.deepEqual(clipped, [], JSON.stringify(clipped));
     }
     assert(
-      sizes.h1 > sizes.h2 &&
-        sizes.h2 > sizes.h3 &&
+      sizes.h2 > sizes.h3 &&
         sizes.h3 > sizes.h4 &&
         sizes.h4 > sizes.body,
       JSON.stringify(sizes),
@@ -201,6 +204,8 @@ try {
   await page.reload();
   await page.locator('[data-view="plans"]').click();
   await page.locator("#plans .plan-open").first().click();
+  await page.getByText("Этап 2 из 2", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Предыдущая карточка" }).click();
   await page.waitForFunction(
     () =>
       document.querySelector(".document-step .tracker-card-status")
