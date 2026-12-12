@@ -203,7 +203,7 @@
     "assumptions": [],
     "dependencies": [],
     "forecast": {
-      "status": "UNKNOWN", "metric": "PLAN_ACTIVE", "lowerMs": null, "upperMs": null,
+      "status": "UNKNOWN", "metric": "STEP_ACTIVE", "lowerMs": null, "upperMs": null,
       "confidence": "UNKNOWN", "basis": "Прогноз рассчитывает сервер.", "sampleCount": 0
     },
     "sources": [],
@@ -216,7 +216,7 @@
 }
 ```
 
-Сервер сохраняет рассчитанный результат в `assessment.serverEstimation`. Для ревизии используйте тот же `assessmentId`, укажите номер текущей ревизии в `expectedVersion` и добавьте `payload.reason`. Перед первым запуском проверьте готовность плана через `GetSavedEstimate`.
+Прочитайте результат через `GetTaskAssessment` с `planId` и `stepId` в `latestAssessment.serverEstimation`. Исправляйте признаки только по прямому поручению пользователя. Передайте прежний `assessmentId`, `latestAssessment.revision` в `expectedVersion` и `payload.userDirected:true`. Поле `payload.reason` необязательно. Перед первым запуском проверьте готовность плана через `GetSavedEstimate`.
 
 ## Один план с разной неопределённостью этапов
 
