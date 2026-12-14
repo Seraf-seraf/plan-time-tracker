@@ -136,10 +136,9 @@ export const UI_ATLM = String.raw`(()=>{
     const current=data.current??data,aggregate=current.serverEstimation;
     const notes={SEQUENTIAL:"последовательно",GROUPS:"с учётом перекрытий",UNKNOWN:"порядок не указан"};
     const details=make("details");
-    const remaining=Number.isSafeInteger(data.remaining?.pointMs)?" · Остаток "+readable(data.remaining):"";
     const value=aggregate.reason==="MISSING_STEP_FORECAST" && current.steps.every(s=>s.reason==="NO_ACTIVE_STEP_MODEL")
       ? "нет активной модели" : readable(aggregate);
-    details.append(make("summary","Прогноз плана · "+value+remaining));
+    details.append(make("summary","Прогноз плана · "+value));
     if(data.current)details.append(make("p","При запуске · "+readable(data.serverEstimation)));
     details.append(make("p","Ridge · "+notes[data.schedule.mode]+". В обучении на момент расчёта — "+data.trainingSteps+" этапов, "+data.trainingPlans+" планов.","atlm-note"));
     if(aggregate.pointMs===null&&Number.isSafeInteger(aggregate.lowerBoundMs))details.append(make("p",
