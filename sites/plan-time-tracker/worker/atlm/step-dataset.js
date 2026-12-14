@@ -326,6 +326,7 @@ export async function prepareStepDataset(db, owner, snapshot, args, doc, now) {
         agentTask: patch.agentTask,
         featureOrigin: 'RETROSPECTIVE_PLANNED',
         annotationRecordedAt: now,
+        sourceAvailableAt: Math.max(r.finishedAt, now),
         capturedAt: r.originalPlanCapturedAt,
         requirementsDigest: r.originalPlanDigest,
         reason: null,

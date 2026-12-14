@@ -1184,6 +1184,7 @@ test('STEP revisions retain zero, the group split, original scope and immutable 
   assert.deepEqual(file.value.rows.map(r => [r.actualMs, r.assignment, r.featureOrigin]),
     [[0,'TRAIN','RETROSPECTIVE_PLANNED'],[45000,'HOLDOUT','RETROSPECTIVE_PLANNED']]);
   assert(file.value.rows.every(r => r.eligibility === 'ELIGIBLE' && r.annotationRecordedAt >= r.capturedAt));
+  assert(file.value.rows.every(r => r.sourceAvailableAt === r.annotationRecordedAt));
   const first = await tool(c, DATASET, {datasetRevisionId,view:'rows',limit:1});
   const second = await tool(c, DATASET, {datasetRevisionId,view:'rows',limit:1,cursor:first.nextCursor});
   assert.equal(first.rows[0].stepId,a.step.stepId);
