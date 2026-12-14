@@ -11,6 +11,7 @@ test('a frozen snapshot retains a measured stage independently of the plan and a
     await ok(c, 'SetStepStatus', { stepId, status: 'DONE' }, 2);
     c.advance(750);
     await ok(c, 'FinishPlan', { planId: PLAN }, 1);
+    assert.equal(c.db.sqlite.prepare('SELECT sum(end_ms-start_ms) AS ms FROM work_intervals').get().ms, 1000);
     const commandId = crypto.randomUUID();
     const run = (args) =>
       executeAtlmRevisionTool(

@@ -35,6 +35,28 @@ export function freezeStepSources(db, ownerId, parentId, now, pending) {
         'sourceGeneration',printf('%d:%d',coalesce(j.generation,0),coalesce(gen.generation,0)),
         'planRequirementsDigest',pa.requirements_digest,'planCapturedAt',pa.recorded_at,
         'samePlanScope',json(CASE WHEN pa.requirements_json=pt.requirements_json THEN 'true' ELSE 'false' END),
+        -- PLAN starts have no atlm_step_starts entry. An in-place edit can also
+        -- look like a pre-start assessment because its original receipt survives.
+        'legacyScopeAt',CASE
+          WHEN edit.sequence IS NULL OR coalesce(cfg.observation_unit,'PLAN')<>'PLAN' THEN NULL
+          WHEN i.plan_id IS NOT NULL THEN CASE WHEN pa.requirements_json=pt.requirements_json THEN pa.recorded_at END
+          WHEN p.first_started_at<=state.data_reset_at AND s.created_at<=p.first_started_at THEN CASE
+            WHEN archive.plan_id IS NOT NULL THEN CASE WHEN archive.requirements_json=pt.requirements_json
+              AND archive.first_started_at=p.first_started_at THEN p.first_started_at END
+            -- 0026 retained receipts but discarded inputs. Documents are locked
+            -- at start. Only metadata present in the requirements affects scope.
+            WHEN EXISTS(
+              SELECT 1 FROM command_receipts start
+              WHERE start.owner_id=p.owner_id AND start.plan_id=p.plan_id
+                AND start.command_type='StartPlan' AND start.outcome_code='OK' AND start.server_now_ms=p.first_started_at
+                AND NOT EXISTS(SELECT 1 FROM command_receipts changed
+                  WHERE changed.owner_id=start.owner_id AND changed.plan_id=start.plan_id AND changed.rowid>start.rowid
+                    AND changed.command_type='UpdatePlanMetadata' AND changed.outcome_code='OK'
+                    AND (changed.payload_json='{}' OR EXISTS(
+                      SELECT 1 FROM json_each(st.requirements_json,'$.plan') field
+                      WHERE json_type(changed.payload_json,'$.'||field.key) IS NOT NULL))))
+              THEN p.first_started_at END
+          END,
         'requirementsDigest',sa.requirements_digest,'capturedAt',sa.recorded_at,'assessmentSequence',sa.sequence,
         'assessmentId',sa.assessment_id,'assessmentRevision',coalesce(json_extract(sa.assessment_json,'$.featureVersion'),sa.revision),'agentTask',json_extract(sa.assessment_json,'$.context.agentTask'),
         'correction',CASE WHEN edit.sequence IS NOT NULL AND edit.requirements_json=st.requirements_json
@@ -61,6 +83,8 @@ export function freezeStepSources(db, ownerId, parentId, now, pending) {
       LEFT JOIN atlm_step_generations gen ON gen.owner_id=p.owner_id AND gen.step_id=s.step_id
       LEFT JOIN estimation_jobs j ON j.owner_id=p.owner_id AND j.job_key='refresh:'||p.plan_id
       LEFT JOIN plan_estimation_inputs i USING(owner_id,plan_id)
+      LEFT JOIN estimation_owner_state state ON state.owner_id=p.owner_id
+      LEFT JOIN estimation_v3_archive_plan_inputs archive ON archive.owner_id=p.owner_id AND archive.plan_id=p.plan_id
       LEFT JOIN assessment_revisions pa ON pa.owner_id=p.owner_id AND pa.sequence=i.assessment_sequence
       LEFT JOIN assessment_targets pt ON pt.owner_id=p.owner_id AND pt.plan_id=p.plan_id AND pt.step_id IS NULL
       LEFT JOIN assessment_targets st ON st.owner_id=p.owner_id AND st.plan_id=p.plan_id AND st.step_id=s.step_id
@@ -88,10 +112,10 @@ function stepSource(row, now) {
   const timing = measureStepWindows(s.stepWindows, s.movements, parent, now);
   // The original requirements must be provable at start. Record the correction's
   // true availability separately so a chronological split cannot see it early.
-  const correction = s.correction && (s.sameStepScope || (!s.agentTask && s.samePlanScope))
-    ? s.correction : null;
+  const verifiedScope = s.sameStepScope || (!s.agentTask && s.samePlanScope) || Number.isSafeInteger(s.legacyScopeAt);
+  const correction = verifiedScope ? s.correction : null;
   if (correction) {
-    s.capturedAt ??= s.planCapturedAt;
+    s.capturedAt ??= s.planCapturedAt ?? s.legacyScopeAt;
     s.agentTask = correction.agentTask;
     s.assessmentRevision = correction.assessmentRevision;
     s.assessmentId = correction.assessmentId;

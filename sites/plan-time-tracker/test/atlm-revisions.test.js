@@ -11,7 +11,7 @@ import { materializeAtlmRevisionFile } from '../worker/atlm/revision-files.js';
 import { readAtlmTeacherDataset, summarizeAtlmTeacherMode } from '../worker/atlm/teacher-dataset.js';
 import { createWorker } from '../worker/index.js';
 import { teacherAnnotation } from './fixtures/atlm-revisions.mjs';
-import { completeAtlm, legacyPlanContext as context, upgradeToSteps, mcp, ok, OWNER, plannedAtlm, taskV4 } from './fixtures/tracker-db.mjs';
+import { atlmAssessment, completeAtlm, legacyPlanContext as context, upgradeToSteps, mcp, ok, OWNER, plannedAtlm, taskV4 } from './fixtures/tracker-db.mjs';
 
 const SNAPSHOT = 'CreateTrainingSnapshot';
 const SAVE_DATASET = 'SaveDatasetRevision';
@@ -1193,12 +1193,111 @@ test('STEP revisions retain zero, the group split, original scope and immutable 
   assert.throws(() => c.db.sqlite.prepare('UPDATE atlm_step_dataset_rows SET ordinal=42 WHERE owner_id=?').run(OWNER),/IMMUTABLE/);
 });
 
+async function legacyStepInput(c, planId, stepId) {
+  const { currentRequirementsDigest } = await tool(c, 'GetTaskAssessment', { planId, stepId, schemaVersion: undefined });
+  return atlmAssessment(c, planId, taskV4(), { stepId, expectedRequirementsDigest: currentRequirementsDigest });
+}
+
+async function correctLegacyStep(c, input, expectedVersion) {
+  await tool(c, 'SaveTaskAssessment', {
+    commandId: crypto.randomUUID(), expectedVersion,
+    payload: { ...input, userDirected: true, predictionRequest: { method: 'ATLM', methodVersion: 1 } },
+  });
+}
+
+test('STEP history reset accepts saved corrections only for provably unchanged measured stages', async (t) => {
+  const c = setup(t);
+  const measured = await completed(c, 12000);
+  const changed = await completed(c, 3200);
+  const unmeasured = await plannedAtlm(c, crypto.randomUUID());
+  await ok(c, 'StartPlan', { planId: unmeasured.planId }, 0);
+  c.advance(5000);
+  await ok(c, 'SetStepStatus', { stepId: unmeasured.step.stepId, status: 'DONE' }, 1);
+  await ok(c, 'FinishPlan', { planId: unmeasured.planId }, 1);
+  // Reproduce the input loss of migration 0026, retaining receipts and both clocks.
+  c.db.sqlite.exec('DROP TRIGGER atlm_input_no_delete; DELETE FROM plan_estimation_inputs');
+  c.db.sqlite.prepare('UPDATE estimation_owner_state SET data_reset_at=? WHERE owner_id=?').run(c.now(), OWNER);
+  upgradeToSteps(c);
+  const before = await tool(c, SNAPSHOT, snapshotArgs());
+  await ok(c, 'UpdatePlanMetadata', {
+    planId: measured.planId, description: 'Outside the Markdown requirements',
+    planCreatedAt: { precision: 'dateOnly', on: '2026-10-10', timeZone: 'UTC' },
+  }, 2);
+  await ok(c, 'UpdatePlanMetadata', { planId: changed.planId, title: 'Revised scope' }, 2);
+  c.advance(1000);
+  for (const { planId, step } of [measured, changed, unmeasured]) {
+    await correctLegacyStep(c, await legacyStepInput(c, planId, step.stepId), 0);
+  }
+  const { stepSnapshotId: snapshotId } = await tool(c, SNAPSHOT, snapshotArgs());
+  const read = async (id) => (await download(c, SNAPSHOT, { mode: 'read', snapshotId: id })).value.rows;
+  assert.equal((await read(before.stepSnapshotId))[0].reason, 'MISSING_STEP_ASSESSMENT');
+  const [acceptedRow, stale, missing] = await read(snapshotId);
+  assert.equal(stale.reason, 'MISSING_STEP_ASSESSMENT');
+  assert.equal(missing.reason, 'TIME_UNMEASURED');
+  assert.equal(missing.actualMs, null);
+  assert.equal(acceptedRow.reason, null);
+  assert.equal(acceptedRow.actualMs, 12000);
+  assert.equal(acceptedRow.capturedAt, acceptedRow.firstStartedAt);
+  assert.equal(acceptedRow.sourceAvailableAt, c.now());
+  assert.equal(acceptedRow.annotationRecordedAt, c.now());
+  assert.equal(acceptedRow.featureOrigin, 'RETROSPECTIVE_PLANNED');
+  assert.equal(acceptedRow.originalPlanDigest, null);
+  const doc = { schemaVersion: 2, contract: 'atlm-step-annotations-v1', snapshotId, rows: [] };
+  const { saved } = await save(c, doc);
+  assert.equal(saved.counts.eligible, 1);
+  const { latestAssessment } = await tool(c, 'GetTaskAssessment', {
+    planId: measured.planId, stepId: measured.step.stepId, schemaVersion: undefined,
+  });
+  c.advance(1000);
+  const revised = latestAssessment.payload;
+  revised.context.agentTask.requiredReviewPasses = 4;
+  await correctLegacyStep(c, revised, latestAssessment.revision);
+  const next = await tool(c, SNAPSHOT, snapshotArgs());
+  const updated = await save(c, { ...doc, snapshotId: next.stepSnapshotId });
+  const dataset = async (datasetRevisionId) => (await download(c, DATASET, { datasetRevisionId })).value;
+  const original = await dataset(saved.datasetRevisionId);
+  const current = await dataset(updated.saved.datasetRevisionId);
+  const { stepTrainingInputs } = await import('../worker/atlm/step-model.js');
+  assert.equal(current.rows[0].agentTask.requiredReviewPasses, 4);
+  assert.equal(current.rows[0].actualMs, acceptedRow.actualMs);
+  assert.equal(current.rows[0].annotationRecordedAt, c.now());
+  assert.deepEqual(original.rows[0].agentTask, acceptedRow.agentTask);
+  assert.notDeepEqual(stepTrainingInputs(current).numerical[0].features, stepTrainingInputs(original).numerical[0].features);
+  const patch = { planId: changed.planId, stepId: changed.step.stepId, originalPlanDigest: null, agentTask: taskV4() };
+  const args = await upload(c, SAVE_DATASET, { snapshotId }, { ...doc, rows: [patch] });
+  const failure = refused(await commit(c, SAVE_DATASET, args), 'INVALID_TEACHER_DATASET');
+  assert.equal(failure.details.reason, 'UNVERIFIED_RETROSPECTIVE_SOURCE');
+});
+
+test('STEP history reset respects archived requirements even when an edit matches the current target', async (t) => {
+  const c = setup(t);
+  const unchanged = await completed(c, 1000);
+  const changed = await completed(c, 2000);
+  c.db.sqlite.exec(`
+    INSERT INTO estimation_v3_archive_plan_inputs SELECT rowid, *, first_started_at FROM plan_estimation_inputs;
+    DROP TRIGGER atlm_input_no_delete;
+    DELETE FROM plan_estimation_inputs;
+  `);
+  c.db.sqlite.prepare('UPDATE estimation_owner_state SET data_reset_at=? WHERE owner_id=?').run(c.now(), OWNER);
+  upgradeToSteps(c);
+  await ok(c, 'UpdatePlanMetadata', { planId: changed.planId, title: 'New requirements' }, 2);
+  for (const { planId, step } of [unchanged, changed]) {
+    await correctLegacyStep(c, await legacyStepInput(c, planId, step.stepId), 0);
+  }
+  const { stepSnapshotId: snapshotId } = await tool(c, SNAPSHOT, snapshotArgs());
+  const snapshot = await download(c, SNAPSHOT, { mode: 'read', snapshotId });
+  assert.deepEqual(snapshot.value.rows.map(row => row.reason), [null, 'MISSING_STEP_ASSESSMENT']);
+});
+
 test('STEP model registration validates all sources, has independent activation and replays rollback', async (t) => {
   const {trainStepModel,evaluateStepModel,STEP_RECIPE,predictStep} = await import('../worker/atlm/step-model.js');
   const {assessForStart} = await import('./fixtures/tracker-db.mjs');
   const c=setup(t), planId=crypto.randomUUID();
   await ok(c,'CreatePlan',{planId,title:'Two measured stages',planText:'# Study\n\n## Этап 1. First\nFirst action\n\n## Этап 2. Second\nSecond action',planCreatedAt:{precision:'dateOnly',on:'2026-10-01',timeZone:'UTC'}});
   await assessForStart(c,planId);
+  const firstStep = c.db.sqlite.prepare('SELECT step_id FROM plan_steps ORDER BY ordinal LIMIT 1').get().step_id;
+  const qualitative = await legacyStepInput(c, planId, firstStep);
+  await ok(c, 'RecordAssessment', qualitative, 0);
   await ok(c,'StartPlan',{planId},0);
   for(const {step_id:stepId} of c.db.sqlite.prepare('SELECT step_id FROM plan_steps ORDER BY ordinal').all()){
     await ok(c,'SetStepStatus',{stepId,status:'RUNNING'},1);c.advance(50000);
@@ -1206,9 +1305,16 @@ test('STEP model registration validates all sources, has independent activation 
   }
   await ok(c,'FinishPlan',{planId},1);
   upgradeToSteps(c);
+  c.advance(1000);
+  qualitative.context.agentTask.requiredReviewPasses = 3;
+  await correctLegacyStep(c, qualitative, 1);
   const {stepSnapshotId:snapshotId}=await tool(c,SNAPSHOT,snapshotArgs());
   const snap=(await download(c,SNAPSHOT,{mode:'read',snapshotId})).value;
-  const {saved}=await save(c,{schemaVersion:2,contract:'atlm-step-annotations-v1',snapshotId,rows:snap.rows.map(r=>
+  assert.equal(snap.rows[0].reason, null);
+  assert.equal(snap.rows[0].featureOrigin, 'RETROSPECTIVE_PLANNED');
+  assert.equal(snap.rows[0].agentTask.requiredReviewPasses, 3);
+  assert.equal(snap.rows[0].sourceAvailableAt, c.now());
+  const {saved}=await save(c,{schemaVersion:2,contract:'atlm-step-annotations-v1',snapshotId,rows:snap.rows.slice(1).map(r=>
     ({planId,stepId:r.stepId,originalPlanDigest:r.originalPlanDigest,agentTask:taskV4()}))});
   const datasetRevisionId=saved.datasetRevisionId,d=(await download(c,DATASET,{datasetRevisionId})).value;
   const artifact=await trainStepModel(d,saved.datasetDigest),evaluation=await evaluateStepModel(d,artifact);
@@ -1240,7 +1346,6 @@ test('STEP model registration validates all sources, has independent activation 
     planText:'# Forecast\n\n## Этап 1. First\nAction',planCreatedAt:{precision:'dateOnly',on:'2026-10-01',timeZone:'UTC'}});
   const stepId=c.db.sqlite.prepare('SELECT step_id FROM plan_steps WHERE plan_id=?').get(target).step_id;
   const {currentRequirementsDigest}=await tool(c,'GetTaskAssessment',{planId:target,stepId,schemaVersion:undefined});
-  const {atlmAssessment}=await import('./fixtures/tracker-db.mjs');
   const input=await atlmAssessment(c,target,taskV4(),{stepId,expectedRequirementsDigest:currentRequirementsDigest,predictionRequest:{method:'ATLM',methodVersion:1}});
   await ok(c,'RecordAssessment',input,0);await ok(c,'StartPlan',{planId:target},0);
   await ok(c,'SetStepStatus',{stepId,status:'RUNNING'},1);c.advance(15000);
