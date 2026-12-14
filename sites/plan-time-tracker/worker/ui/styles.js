@@ -144,10 +144,9 @@ button:disabled { opacity:.5; cursor:default }
 .pager-controls { grid-column:2; justify-self:center }
 .pager-arrow,.deck-arrow { width:44px; padding:0; display:grid; place-items:center }
 .toolbar { align-items:flex-end; gap:14px }
-.toolbar>h2,.atlm-heading h3,.feature-dialog h2 { flex:1 }
+.toolbar>h2,.feature-dialog h2 { flex:1 }
 #view-plans>.toolbar{margin-bottom:16px}
 #view-plans { display:flex; flex-direction:column }
-#view-plans>.toolbar { order:-1 }
 .period-toggle,.short-position { display:none }
 #plans,#deleted { padding:4px var(--space) 22px; margin-top:16px; border-radius:var(--radius); background:#10152bd9; border:1px solid var(--line) }
 #deleted { padding:0; background:none; border:0 }
@@ -298,10 +297,12 @@ dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:12px
 .atlm-band,.atlm-marker,.atlm-fact-marker { position:absolute; height:100%; background:#aaa1fc; border-radius:7px }
 .atlm-marker,.atlm-fact-marker { width:3px; height:18px; top:-5px; background:white }
 .atlm-fact-marker { background:#7ce6ce }
-.atlm-plan-estimate:not(.compact-forecast) { order:1; padding:var(--space); background:#10132ce6; border-radius:var(--radius) }
+.compact-forecast:has(details[open]) { width:100%; background:#10132ce6 }
+.compact-forecast > [role=status] { flex:1; min-width:0 }
 .compact-forecast { display:flex; align-items:start; gap:10px; padding:2px 6px 2px 16px; background:#101633b5; border-radius:22px; width:fit-content; max-width:100% }
-.compact-forecast .atlm-heading { order:1; flex:none }
-.compact-forecast button { width:44px; font-size:20px; padding:0 }
+.compact-forecast .atlm-heading { flex:none }
+.compact-forecast .atlm-heading:empty { display:none }
+.compact-forecast .atlm-heading button { width:44px; font-size:20px; padding:0 }
 .compact-forecast summary,.step-forecast summary { font-size:14px }
 .chart { display:grid; gap:8px; max-height:310px; overflow:auto; padding-right:8px; margin:24px 0 }
 .barrow { display:grid; grid-template-columns:83px minmax(0,1fr) 80px; gap:10px; align-items:center; font-size:13px; color:var(--muted) }
@@ -359,10 +360,9 @@ dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:12px
   .period-toggle[aria-expanded="true"]::after { transform:rotate(180deg) }
   .period-toggle span { grid-column:1/-1; color:var(--muted); font-size:13px }
   .plan-period-panel .metrics { margin-bottom:12px }
-  .atlm-panel:not(.compact-forecast) .atlm-heading h3 { flex:1 1 100% }
   #planDetail { grid-template-columns:1fr auto }
   #planDetail>.detail-delete { grid-column:2; align-self:start }
-  #planDetail>.plan-completion-actions { grid-column:1/-1; grid-row:auto; order:2 }
+  #planDetail>.plan-completion-actions { grid-column:1/-1; grid-row:auto }
   .step-header { flex-wrap:wrap; gap:8px; justify-content:space-between }
   .step-header h3 { flex:1 1 100% }
   .step-header .tracker-card-toggle { width:100% }

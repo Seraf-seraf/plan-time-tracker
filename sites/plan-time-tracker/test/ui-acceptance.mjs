@@ -45,6 +45,8 @@ try {
       assert.equal(await page.locator('[data-view="' + view + '"]').getAttribute("aria-current"), "page");
       assert.equal(await page.locator('#view-' + view).isVisible(), true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, view + " overflows at " + width);
+      assert.deepEqual(await page.locator('main > section:visible').evaluateAll(nodes => nodes.map(n => n.id)), ['view-' + view]);
+      if (view === 'plans') assert.equal(await page.locator('#view-plans > .toolbar + .period-filter + #plans').count(), 1);
       if (width <= 390 && view === "plans") {
         const panel = page.locator('#view-' + view + ' .period-filter');
         if (view === 'plans') {

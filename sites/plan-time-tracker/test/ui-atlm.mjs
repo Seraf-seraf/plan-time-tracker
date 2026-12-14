@@ -100,11 +100,17 @@ const hold = matches => {
   holdModel = gate;
   return gate;
 };
-const open = async id => {
+const open = async (id, expand = true) => {
   await page.locator('[data-view="plans"]').click();
   await page.locator('[data-plan-id="' + id + '"] .plan-open').first().click();
   await forecast().waitFor();
   await page.waitForFunction(id => document.querySelector('.atlm-plan-estimate')?.dataset.planId === id && !document.querySelector('.atlm-plan-estimate')?.hasAttribute('aria-busy'), id);
+  const details = forecast().locator(':scope > [role=status] > details');
+  assert.equal(await details.count(), 1);
+  assert.equal(await details.evaluate(el => el.open), false);
+  assert.equal(await forecast().evaluate(el => el.previousElementSibling.matches('.detail-time') &&
+    el.getBoundingClientRect().bottom <= document.querySelector('[data-tracker-panel]').getBoundingClientRect().top), true);
+  if (expand) await details.locator(':scope > summary').click();
 };
 const refreshPlan = async () => { await forecast().getByRole('button', { name: 'Обновить прогноз', exact: true }).click();await page.waitForFunction(() => !document.querySelector('.atlm-plan-estimate')?.hasAttribute('aria-busy')); };
 
@@ -244,7 +250,7 @@ try {
     for(const width of [320,1440]){
       await page.setViewportSize({width,height:1100});
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-      const titleWidth=await forecast().locator('.atlm-heading h3').evaluate(el=>el.clientWidth);
+      const titleWidth=await forecast().locator('summary').first().evaluate(el=>el.clientWidth);
       assert(titleWidth>=210, 'forecast title has room for whole words');
       await page.screenshot({path:resolve(artifacts,'atlm-hybrid-'+engine.toLowerCase()+'-'+width+'.png'),fullPage:true});
     }
@@ -299,7 +305,7 @@ try {
   await refreshPlan();assert.match(await forecast().innerText(),/Пока недостаточно пригодных данных/);
   estimate = { ...estimateFor(PLAN), source:'FROZEN_INPUT', isStale: true };await refreshPlan();assert.match(await forecast().innerText(), /Оценка устарела/);assert.match(await forecast().innerText(), /Около 2 мин/);
   estimateError = true;await refreshPlan();assert.match(await forecast().innerText(), /Не удалось загрузить прогноз/);assert.equal(await forecast().locator('.atlm-point').count(), 0);
-  estimateError = false;estimate = null;await refreshPlan();assert.match(await forecast().innerText(), /Около 2 мин/);
+  estimateError = false;estimate = null;await refreshPlan();await forecast().locator("summary").first().click();assert.match(await forecast().innerText(), /Около 2 мин/);
   estimate = estimateFor(otherPlan);await refreshPlan();assert.match(await forecast().innerText(), /Ответ относится к другому плану/);estimate = null;
 
   estimate = { planId: PLAN, isStale: false };await refreshPlan();assert.match(await forecast().innerText(), /Сервер вернул неполную оценку/);assert.doesNotMatch(await forecast().innerText(), /Исходная оценка до запуска не сохранена/);estimate = null;
@@ -593,7 +599,7 @@ try {
     predictionRequest:{method:'ATLM',methodVersion:1}});
   await ok(c,'RecordAssessment',stageInput,0);await ok(c,'StartPlan',{planId:stagePlan},0);
   await ok(c,'SetStepStatus',{stepId,status:'RUNNING'},1);c.advance(60000);
-  await page.reload();await open(stagePlan);
+  await page.reload();await open(stagePlan, false);
   await forecast().getByText(/Прогноз плана/).first().waitFor();
   const stageCard=page.locator('.document-step .step-forecast details');
   await stageCard.locator('summary').click();

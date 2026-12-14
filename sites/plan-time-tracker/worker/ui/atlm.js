@@ -152,13 +152,16 @@ export const UI_ATLM = String.raw`(()=>{
     if(!planId||planRoot.dataset.planId!==planId)return;
     displayedForecast=null;
     const token=++planToken;planAbort?.abort();planAbort=new AbortController();
-    planRoot.querySelector(".atlm-plan-estimate")?.remove();
+    const previous=planRoot.querySelector(".atlm-plan-estimate");
+    const expanded=previous?.dataset.planId===planId && previous.querySelector("[role=status] > details")?.open;
+    previous?.remove();
     if(planRoot.dataset.deleted==="true")return;
-    const panel=make("section",null,"atlm-panel atlm-plan-estimate");panel.dataset.planId=planId;panel.setAttribute("aria-labelledby","atlm-plan-heading");panel.setAttribute("aria-busy","true");
-    const heading=make("h3","Прогноз активного времени");heading.id="atlm-plan-heading";
-    const toolbar=make("div",null,"atlm-heading"),refresh=button("Обновить прогноз",()=>loadPlan(planId));toolbar.append(heading);
+    const panel=make("section",null,"atlm-panel atlm-plan-estimate compact-forecast");panel.dataset.planId=planId;panel.setAttribute("aria-label","Прогноз активного времени");panel.setAttribute("aria-busy","true");
+    const toolbar=make("div",null,"atlm-heading"),refresh=button("↻",()=>loadPlan(planId));
     if(planRoot.dataset.planStatus==="PLANNED")toolbar.append(refresh);
-    const body=make("div","Рассчитываю прогноз…");body.setAttribute("role","status");body.setAttribute("aria-live","polite");panel.append(toolbar,body);planRoot.insertBefore(panel,planRoot.children[2]||null);
+    const body=make("div","Рассчитываю прогноз…");body.setAttribute("role","status");body.setAttribute("aria-live","polite");panel.append(body,toolbar);
+    refresh.setAttribute("aria-label","Обновить прогноз");
+    planRoot.querySelector(".detail-time").after(panel);
     refresh.disabled=true;
     try{
       const data=await api("/api/tracker/plans/"+encodeURIComponent(planId)+"/estimate",{signal:planAbort.signal});
@@ -171,11 +174,8 @@ export const UI_ATLM = String.raw`(()=>{
       if(data.forecastAvailability?.canRefreshSaved===false)refresh.remove();
       if(data.forecastAvailability?.canRefreshSaved===true&&planRoot.dataset.planStatus==="PLANNED"&&!refresh.isConnected)toolbar.append(refresh);
       if(data.observationUnit==="STEP"){
-        panel.classList.add("compact-forecast");
-        heading.className="visually-hidden";
-        refresh.textContent="↻";
-        refresh.setAttribute("aria-label","Обновить прогноз");
         renderStepEstimate(body,data);
+        body.firstElementChild.open=!!expanded;
         return;
       }
       let planData=null,task=null,planError=false,taskError=false;
@@ -240,6 +240,11 @@ export const UI_ATLM = String.raw`(()=>{
       }
       addTaskFeatures(body,task,taskError,()=>loadPlan(planId));
       if(data.isStale&&data.source!=="CURRENT_INPUT")body.append(make("p",data.staleReasons?.includes("BASELINE_SOURCE_CHANGED")?"История завершённых планов изменилась; сохранённая медиана показана как историческая оценка.":"Оценка устарела: изменился объём задачи или исходные данные модели. Сохранённое значение показано для истории.","atlm-stale"));
+      const details=make("details");
+      const value=estimate?.status==="AVAILABLE" ? minutes(estimate.pointMs) : "нет оценки";
+      details.append(make("summary","Прогноз плана · "+value+(data.isStale?" · устарел":"")),...body.childNodes);
+      details.open=!!expanded;
+      body.replaceChildren(details);
     }catch(error){if(token!==planToken||planRoot.dataset.planId!==planId||error.name==="AbortError")return;body.replaceChildren(make("p","Не удалось загрузить прогноз. "+error.message,"error"));}
     finally{if(token===planToken&&panel.isConnected){refresh.disabled=false;panel.removeAttribute("aria-busy");}}
   }

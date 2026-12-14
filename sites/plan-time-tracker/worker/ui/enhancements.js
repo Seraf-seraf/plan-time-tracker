@@ -26,7 +26,7 @@ export const UI_ENHANCEMENTS = String.raw`(()=> {
     toolbar.append(fromWrap,toWrap,modeWrap,apply);
     const stats=make("div",null,"metrics");
     panel.append(heading,toolbar,stats);
-    target.prepend(panel);
+    target.querySelector(":scope > .toolbar").after(panel);
     return {panel,from,to,mode,apply,stats};
   }
   const planFilter=addFilterPanel(q("#view-plans"),"plan","Планы за период");

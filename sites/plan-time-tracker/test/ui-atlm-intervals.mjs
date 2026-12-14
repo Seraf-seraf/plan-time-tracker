@@ -83,6 +83,7 @@ try {
  await page.goto('http://localhost');await page.locator('#plans[data-loaded="true"]').waitFor({state:'attached'});
  await page.locator('[data-plan-id="'+target.planId+'"] .plan-open').first().click();
  const forecast=page.locator('.atlm-plan-estimate');await forecast.waitFor();await page.waitForFunction(()=>!document.querySelector('.atlm-plan-estimate')?.hasAttribute('aria-busy'));
+ await forecast.locator('summary').first().click();
  const txt=await forecast.innerText();assert.match(txt,/Около/);assert.match(txt,/Диапазон:/);assert.match(txt,/цель 80%/);assert.match(txt,/Зафиксировано при запуске/);assert.match(txt,/Факт:/);
  assert.match(txt,/READ: 9, WRITE: 1, доля WRITE: 10/);
  assert.equal(await forecast.locator('.atlm-scale').getAttribute('aria-hidden'),'true');await forecast.getByText('Признаки',{exact:true}).click();assert.match(await forecast.innerText(),/Результаты/);
@@ -96,6 +97,7 @@ try {
  await page.setViewportSize({width:320,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await page.screenshot({path:resolve(dir,'features-mobile.png'),fullPage:true});await page.setViewportSize({width:1440,height:1000});
  taskFailure=true;await page.locator('[data-view="plans"]').click();await page.locator('[data-plan-id="'+target.planId+'"] .plan-open').first().click();await forecast.waitFor();await page.waitForFunction(()=>!document.querySelector('.atlm-plan-estimate')?.hasAttribute('aria-busy'));
+ await forecast.locator('summary').first().click();
  await forecast.getByText('Признаки',{exact:true}).click();assert.match(await forecast.innerText(),/Не удалось загрузить признаки/);assert.match(await forecast.innerText(),/Около/);
  // The feature retry re-reads both optional sources for the already open plan.
  // Inject a failed fact read here so navigation and background requests cannot consume a call-count fault.
@@ -192,6 +194,7 @@ try {
   if(req.url().includes('/'+p.planId+'/estimate')&&block){block=false;arrived();await new Promise(r=>unblock=r);}await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body});});
  try{await page.goto('http://localhost');await page.locator('#plans[data-loaded="true"]').waitFor({state:'attached'});await page.locator('[data-plan-id="'+p.planId+'"] .plan-open').first().click();
   await reached;await ok(c,'StartPlan',{planId:p.planId},0);unblock();const panel=page.locator('.atlm-plan-estimate');await panel.waitFor();await page.waitForFunction(()=>!document.querySelector('.atlm-plan-estimate')?.hasAttribute('aria-busy'));
+  await panel.locator("summary").first().click();
   assert.match(await panel.innerText(),/Зафиксировано при запуске/);assert.equal(await panel.getByRole('button',{name:'Обновить прогноз'}).count(),0);
  }finally{unblock?.();await browser.close();c.close();}
 }
