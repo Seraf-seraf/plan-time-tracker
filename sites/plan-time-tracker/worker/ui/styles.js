@@ -280,12 +280,20 @@ dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:12px
 .model-revision-list { list-style:none; padding:0; display:grid; gap:8px }
 .model-revision-list li { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:10px; border-radius:12px; background:#bcb9ff0a }
 .model-revision-list [aria-current="true"] { border-color:var(--accent) }
-#atlm-model-quality .atlm-engine-method h4 { margin:0 }
-#atlm-model-quality .model-fact { padding:8px 0; background:none }
+.model-methods { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:8px; list-style:none; padding:0; margin:10px 0 16px }
+.model-methods li { display:grid; gap:4px; padding:10px 14px; border-radius:12px; background:#bcb9ff0a }
+.model-methods span { color:var(--muted) }
+#atlm-model-quality .atlm-engine-method h5 { margin:0 }
+#atlm-model-quality .atlm-engine-method .model-fact { padding:6px 0; background:none }
+#atlm-model-quality .model-data-grid { margin:10px 0 }
 @media (max-width:480px) {
-  #atlm-model-current .model-data-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
-  #atlm-model-current .model-fact { padding:12px }
-  #atlm-model-current .model-fact:last-child { grid-column:1/-1 }
+  .atlm-model-overview .model-data-grid { grid-template-columns:1fr; gap:0 }
+  .atlm-model-overview .model-data-grid .model-fact {
+    display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:baseline; gap:8px;
+    background:none; border-radius:0; border-bottom:1px solid var(--line); padding:8px 0;
+  }
+  .atlm-model-overview .model-data-grid .model-number { text-align:right }
+  .model-methods li { padding:8px 12px }
 }
 .atlm-panel p,.model-section,.atlm-panel h5 { margin:12px 0 }
 .model-divider,.model-section,.atlm-engine-quality { padding-top:14px; border-top:1px solid var(--line); margin-top:16px }

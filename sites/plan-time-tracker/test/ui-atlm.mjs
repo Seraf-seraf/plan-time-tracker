@@ -89,16 +89,29 @@ async function seedRegistry() {
   sql.prepare('INSERT INTO atlm_step_datasets VALUES (?,?,?,NULL,?,?,?)')
     .run(OWNER, datasetId, stepSnapshotId, c.now(), 'test-digest', '{}');
   const artifact = { pointEngine: 'RIDGE', stepCount: 47, planCount: 8, datasetDigest: 'test-digest' };
+  const unavailableMetric = { count: 0, absoluteMs: 0, actualMs: 0, wape: null, maeMs: null };
   const evaluation = {
-    fitSteps: 30, fitPlans: 6, controlSteps: 12, controlPlans: 2,
-    metrics: { OLS: { count: 0 }, RIDGE: { count: 12, maeMs: 120000, wape: 31.5 }, BAYESIAN: { count: 0 } },
-    engineFits: { OLS: { status: 'UNAVAILABLE', reason: 'INSUFFICIENT_DATA' }, RIDGE: { status: 'AVAILABLE' } },
-    calibration: { status: 'UNAVAILABLE' },
+    observationUnit: 'STEP', mode: 'CHRONOLOGICAL_PARENT_GROUPS',
+    fitSteps: 0, fitPlans: 0, controlSteps: 12, controlPlans: 2,
+    cutoff: Date.parse('2026-12-12T09:33:30Z'),
+    metrics: { OLS: unavailableMetric, RIDGE: unavailableMetric, BAYESIAN: unavailableMetric },
+    engineFits: {
+      OLS: { status: 'UNAVAILABLE', reason: 'INSUFFICIENT_DATA' },
+      RIDGE: { status: 'AVAILABLE', reason: null },
+      BAYESIAN: { status: 'AVAILABLE', reason: null },
+    },
+    calibration: { status: 'UNAVAILABLE', reason: 'INSUFFICIENT_CALIBRATION_GROUPS' },
   };
   const insert = sql.prepare('INSERT INTO atlm_step_models VALUES (?,?,?,?,?,?,?)');
   insert.run(OWNER, activeId, 4, datasetId, c.now(), JSON.stringify(artifact), JSON.stringify({ evaluation }));
   insert.run(OWNER, registeredId, 5, datasetId, c.now(), JSON.stringify(artifact), JSON.stringify({ evaluation: {
-    ...evaluation, fitSteps: 0, fitPlans: 0, metrics: {},
+    ...evaluation, fitSteps: 23, fitPlans: 3, controlSteps: 24, controlPlans: 5,
+    metrics: {
+      ...evaluation.metrics,
+      RIDGE: { count: 24, maeMs: 120000, wape: 31.5 },
+      BAYESIAN: { count: 24, maeMs: 140000, wape: null },
+    },
+    calibration: { status: 'AVAILABLE', nominalCoverage: 0.8, steps: 24, plans: 5 },
   } }));
   sql.prepare('INSERT INTO atlm_step_activations VALUES (?,1,?,NULL,?,?)')
     .run(OWNER, activeId, 'Браузерная проверка', c.now());
@@ -257,20 +270,38 @@ try {
   assert.match(await current.innerText(), /Этапов в обучении\s+47/);
   assert.match(await current.innerText(), /Планов в обучении\s+8/);
   assert.equal(await current.locator('time[datetime]').count(), 2);
-  assert.match(await settings.locator('#atlm-model-quality').innerText(), /31,5/);
-  await history.locator('summary').click();
-  await history.getByRole('button', { name: 'Ревизия 5', exact: true }).click();
   const quality = settings.locator('#atlm-model-quality');
-  await quality.getByText('Хронологическая проверка недоступна.', { exact: true }).waitFor();
-  await history.getByRole('button', { name: 'Показать ещё ревизии' }).click();
-  await history.getByRole('button', { name: 'Ревизия 4', exact: true }).click();
-  await quality.getByRole('heading', { name: 'Качество ревизии 4', exact: true }).waitFor();
-  assert.match(await quality.innerText(), /31,5/);
+  await quality.getByText('Ridge · основной', { exact: true }).waitFor();
+  await quality.getByText(/К началу контрольного периода ни один этап из ранних планов/).waitFor();
+  assert.equal(await quality.getByText('Обучен', { exact: true }).count(), 2);
+  assert.match(await quality.innerText(), /Контрольная выборка\s+12 этапов из 2 планов/);
+  assert.equal(await quality.getByText('WAPE', { exact: true }).count(), 0);
+  assert.match(await quality.innerText(), /Для калибровки не хватило проверенных этапов или независимых планов/);
+  const cutoff = quality.locator('time');
+  assert.match(await cutoff.innerText(), /15:33/);
   await page.setViewportSize({ width: 320, height: 1000 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await settings.screenshot({ path: resolve(artifacts, 'step-model-settings-320.png') });
   await page.setViewportSize({ width: 1440, height: 1100 });
   await settings.screenshot({ path: resolve(artifacts, 'step-model-settings-1440.png') });
+  await page.locator('#tz').selectOption('Europe/Moscow');
+  await page.locator('#settings button').click();
+  await cutoff.filter({ hasText: '12:33' }).waitFor();
+  await page.locator('#tz').selectOption('Asia/Omsk');
+  await page.locator('#settings button').click();
+  await cutoff.filter({ hasText: '15:33' }).waitFor();
+
+  await history.locator('summary').click();
+  await history.getByRole('button', { name: 'Ревизия 5', exact: true }).click();
+  await quality.getByRole('heading', { name: 'Проверка ревизии 5', exact: true }).waitFor();
+  assert.match(await quality.innerText(), /31,5/);
+  assert.match(await quality.innerText(), /Средняя абсолютная ошибка\s+2 мин/);
+  assert.match(await quality.innerText(), /Целевое покрытие\s+80\s*%/);
+  assert.equal(await quality.getByText('WAPE', { exact: true }).count(), 1);
+  await quality.getByRole('button', { name: 'Вернуться к активной ревизии' }).click();
+  await quality.getByRole('heading', { name: 'Проверка ревизии 4', exact: true }).waitFor();
+  await history.getByRole('button', { name: 'Показать ещё ревизии' }).click();
+  assert.equal(await history.getByRole('button', { name: 'Ревизия 4', exact: true }).getAttribute('aria-current'), 'true');
   await ok(c, 'DeletePlan', { planId: otherPlan }, 0);
   await page.locator('[data-view="plans"]').click();
   await navSettings.click();

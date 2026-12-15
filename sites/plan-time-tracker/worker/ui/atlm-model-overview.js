@@ -6,7 +6,7 @@ export const atlmModelOverviewHtml = `
   <div id="atlm-model-notice" class="model-notice" hidden></div>
   <div id="atlm-model-current"></div>
   <section class="model-section" id="atlm-model-quality" aria-labelledby="atlm-model-quality-heading" hidden>
-    <h3 id="atlm-model-quality-heading" tabindex="-1">Качество</h3>
+    <h3 id="atlm-model-quality-heading" tabindex="-1">Проверка модели</h3>
     <div id="atlm-model-report" aria-live="polite"></div>
   </section>
   <details id="atlm-model-history" class="model-divider" hidden>
@@ -26,9 +26,10 @@ export const atlmModelOverviewScript = String.raw`
   const engines = [['OLS', 'OLS'], ['RIDGE', 'Ridge'], ['BAYESIAN', 'Bayesian']];
   const millisecondsPerMinute = 60_000;
   const numbers = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
+  const plurals = new Intl.PluralRules('ru-RU');
   const errors = {
-    INSUFFICIENT_DATA: 'Недостаточно данных',
-    RANK_DEFICIENT: 'Недостаточно независимых признаков',
+    INSUFFICIENT_DATA: 'Недостаточно этапов для обучения',
+    RANK_DEFICIENT: 'Недостаточно независимых признаков для обучения',
   };
   let timeZone = 'Asia/Omsk';
   let overview, pageRequest, detailRequest, nextCursor;
@@ -54,6 +55,13 @@ export const atlmModelOverviewScript = String.raw`
 
   function format(value) {
     return Number.isFinite(value) ? numbers.format(value) : '—';
+  }
+
+  function cohort(steps, plans) {
+    if (!Number.isSafeInteger(steps) || !Number.isSafeInteger(plans)) return '—';
+    const stepNoun = { one: 'этап', few: 'этапа', many: 'этапов' }[plurals.select(steps)];
+    return format(steps) + ' ' + stepNoun + ' из ' + format(plans) +
+      (plurals.select(plans) === 'one' ? ' плана' : ' планов');
   }
 
   function date(timestamp) {
@@ -116,44 +124,90 @@ export const atlmModelOverviewScript = String.raw`
     current.append(facts);
   }
 
-  function renderQuality() {
-    const { evaluation, revision } = detail;
-    const report = get('report');
-    get('quality-heading').textContent = 'Качество ревизии ' + revision;
-    report.replaceChildren();
-    if (detail.modelRevisionId !== overview.activeModelRevisionId && overview.activeModelRevisionId) {
-      report.append(button('Вернуться к активной ревизии', () => void select(overview.activeModelRevisionId, true)));
+  function renderMethods(report, evaluation, pointEngine) {
+    if (!evaluation?.engineFits) return;
+    const list = element('ul', null, 'model-methods');
+    for (const [id, label] of engines) {
+      const fit = evaluation.engineFits[id];
+      if (!fit) continue;
+      const row = element('li', null);
+      const status = fit.status === 'AVAILABLE' ? 'Обучен' : errors[fit.reason] ?? 'Недоступен';
+      row.append(
+        element('strong', label + (id === pointEngine ? ' · основной' : '')),
+        element('span', status),
+      );
+      list.append(row);
     }
-    if (!evaluation?.fitSteps || !evaluation?.controlSteps) {
-      report.append(element('p', 'Хронологическая проверка недоступна.'));
-    } else {
-      report.append(element('p', 'Хронологическая проверка на ' + format(evaluation.controlSteps) +
-        ' этапах из ' + format(evaluation.controlPlans) + ' планов.'));
+    report.append(element('h4', 'Методы в ревизии'), list);
+  }
+
+  function renderEvaluation(report, evaluation) {
+    report.append(element('h4', 'Хронологическая проверка'));
+    if (!Number.isSafeInteger(evaluation?.fitSteps) || !Number.isSafeInteger(evaluation?.controlSteps)) {
+      report.append(element('p', 'В отчёте этой ревизии нет результатов хронологической проверки.'));
+      return;
     }
 
+    const cohorts = element('dl', null, 'model-data-grid');
+    cohorts.append(
+      fact('Обучение для проверки', cohort(evaluation.fitSteps, evaluation.fitPlans)),
+      fact('Контрольная выборка', cohort(evaluation.controlSteps, evaluation.controlPlans)),
+    );
+    if (Number.isFinite(evaluation.cutoff)) cohorts.append(fact('Начало контрольного периода', date(evaluation.cutoff)));
+    report.append(cohorts);
+    if (evaluation.controlSteps === 0) {
+      report.append(element('p', 'Метрики не рассчитаны. В контрольной выборке нет этапов.'));
+      return;
+    }
+    if (evaluation.fitSteps === 0) {
+      report.append(element('p', 'Метрики не рассчитаны. К началу контрольного периода ни один этап из ранних планов не был доступен для обучения проверочной модели.'));
+      return;
+    }
     const grid = element('div', null, 'atlm-engine-grid');
     for (const [id, label] of engines) {
+      const metric = evaluation.metrics?.[id];
+      if (!(metric?.count > 0)) continue;
       const row = element('article', null, 'atlm-engine-method');
-      const metric = evaluation?.metrics?.[id];
-      const result = evaluation?.engineFits?.[id];
-      row.append(element('h4', label + (id === detail.pointEngine ? ' · основной' : '')));
-      if (metric?.count > 0) {
-        const facts = element('dl', null);
-        const wape = Number.isFinite(metric.wape) ? format(metric.wape) + ' %' : '—';
-        const mae = Number.isFinite(metric.maeMs) ? format(metric.maeMs / millisecondsPerMinute) + ' мин' : '—';
-        facts.append(fact('WAPE', wape), fact('Средняя ошибка', mae), fact('Проверено этапов', format(metric.count)));
-        row.append(facts);
-      } else {
-        const status = result?.status === 'UNAVAILABLE' ? errors[result.reason] ?? 'Метод недоступен'
-          : 'Нет измеренной ошибки прогноза';
-        row.append(element('p', status));
+      const facts = element('dl', null);
+      if (Number.isFinite(metric.wape)) facts.append(fact('WAPE', format(metric.wape) + ' %'));
+      if (Number.isFinite(metric.maeMs)) {
+        facts.append(fact('Средняя абсолютная ошибка', format(metric.maeMs / millisecondsPerMinute) + ' мин'));
       }
+      facts.append(fact('Проверено этапов', format(metric.count)));
+      row.append(element('h5', label), facts);
       grid.append(row);
     }
-    report.append(grid);
-    if (evaluation?.calibration?.status !== 'AVAILABLE') {
-      report.append(element('p', 'Интервал прогноза не откалиброван.'));
+    report.append(grid.childElementCount ? grid :
+      element('p', 'Ни один метод не выдал прогнозы для контрольных этапов.'));
+  }
+
+  function renderCalibration(report, calibration) {
+    report.append(element('h4', 'Интервал прогноза'));
+    if (calibration?.status === 'AVAILABLE') {
+      const facts = element('dl', null, 'model-data-grid');
+      facts.append(
+        fact('Калибровка', cohort(calibration.steps, calibration.plans)),
+        fact('Целевое покрытие', format(100 * calibration.nominalCoverage) + ' %'),
+      );
+      report.append(facts);
+    } else {
+      const explanation = calibration?.reason === 'INSUFFICIENT_CALIBRATION_GROUPS'
+        ? ' Для калибровки не хватило проверенных этапов или независимых планов.' : '';
+      report.append(element('p', 'Интервал прогноза недоступен.' + explanation));
     }
+  }
+
+  function renderQuality() {
+    const { evaluation, revision, pointEngine, modelRevisionId } = detail;
+    const report = get('report');
+    get('quality-heading').textContent = 'Проверка ревизии ' + revision;
+    report.replaceChildren();
+    if (modelRevisionId !== overview.activeModelRevisionId && overview.activeModelRevisionId) {
+      report.append(button('Вернуться к активной ревизии', () => void select(overview.activeModelRevisionId, true)));
+    }
+    renderMethods(report, evaluation, pointEngine);
+    renderEvaluation(report, evaluation);
+    renderCalibration(report, evaluation?.calibration);
   }
 
   function renderHistory() {
@@ -190,7 +244,7 @@ export const atlmModelOverviewScript = String.raw`
     detailRequest = controller;
     const heading = get('quality-heading');
     const report = get('report');
-    heading.textContent = 'Качество';
+    heading.textContent = 'Проверка модели';
     if (focus) heading.focus();
     report.replaceChildren(element('p', 'Загружаем результаты проверки…'));
     try {
@@ -277,6 +331,7 @@ export const atlmModelOverviewScript = String.raw`
       renderCurrent();
       renderHistory();
     }
+    if (detail) renderQuality();
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) void loadPage();
