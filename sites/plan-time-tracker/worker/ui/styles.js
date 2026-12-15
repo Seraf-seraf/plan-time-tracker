@@ -263,7 +263,7 @@ dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:12px
 
 .period-filter h2,#view-analytics h2,.settings-grid h2 { margin-bottom:18px }
 .toolbar .field { flex:1 1 152px }
-.metrics,.atlm-metrics,.model-current-grid,.model-quality-grid,.model-data-grid,.atlm-engine-grid {
+.metrics,.atlm-metrics,.model-current-grid,.model-quality-grid,.atlm-engine-grid {
   display:grid;
   grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));
   gap:14px;
@@ -277,23 +277,50 @@ dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:12px
 .settings-grid { display:grid; gap:20px; grid-template-columns:1fr 1fr }
 .settings-grid p { margin:12px 0 }
 .atlm-model-overview { grid-column:1/-1 }
+.model-heading,.model-heading-status,.model-evaluation-header { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px }
+.model-heading { justify-content:space-between }
+.atlm-model-overview .model-heading h2 { margin:0 }
+.model-heading-status h3,.model-report-layout h3 { margin:0; font-size:1.0625rem }
+.model-heading-status .model-status-invalid { color:#ffb1c2; background:#ffb1c21a }
+.model-heading-status:empty,#atlm-model-live:empty { display:none }
+.model-summary {
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px 20px; margin:16px 0 0;
+  padding:12px 16px; border:1px solid var(--line); border-radius:14px; background:#bcb9ff07;
+}
+.model-summary .model-fact,.model-report-facts .model-fact { padding:0; background:none; border-radius:0 }
+.model-summary .model-fact { gap:3px }
+.atlm-model-overview .model-label { font-size:.875rem }
+.model-summary .model-number,.model-report-facts .model-number { text-wrap:pretty }
+.model-report-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.8fr); gap:24px }
+.model-report-layout:has(#atlm-model-methods[hidden]) { grid-template-columns:minmax(0,1fr) }
+.model-report-layout:has(#atlm-model-methods:not([hidden])) .model-evaluation {
+  border-inline-start:1px solid var(--line); padding-inline-start:24px;
+}
+.model-evaluation-header { justify-content:space-between }
+.model-methods { list-style:none; padding:0; margin:8px 0 0 }
+.model-methods li,.model-report-facts .model-fact {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px 14px; align-items:baseline;
+  border-bottom:1px solid var(--line); padding:8px 0;
+}
+.model-methods li:last-child,.model-report-facts .model-fact:last-child { border-bottom:0 }
+.model-methods span { color:var(--muted); font-size:.875rem }
+.model-report-facts { grid-template-columns:minmax(0,1fr); gap:0; margin:6px 0 0 }
+.atlm-model-overview .model-explanation {
+  margin:8px 0; padding:7px 10px; border-inline-start:2px solid var(--accent);
+  border-radius:0 6px 6px 0; background:#bcb9ff0a;
+}
+.model-score h4,.model-calibration h4 { margin:0; font-size:1rem }
+.model-calibration { border-top:1px solid var(--line); margin-top:10px; padding-top:10px }
+.atlm-model-overview .model-calibration p { color:var(--muted); margin:4px 0 0 }
 .model-revision-list { list-style:none; padding:0; display:grid; gap:8px }
 .model-revision-list li { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:10px; border-radius:12px; background:#bcb9ff0a }
 .model-revision-list [aria-current="true"] { border-color:var(--accent) }
-.model-methods { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:8px; list-style:none; padding:0; margin:10px 0 16px }
-.model-methods li { display:grid; gap:4px; padding:10px 14px; border-radius:12px; background:#bcb9ff0a }
-.model-methods span { color:var(--muted) }
-#atlm-model-quality .atlm-engine-method h5 { margin:0 }
-#atlm-model-quality .atlm-engine-method .model-fact { padding:6px 0; background:none }
-#atlm-model-quality .model-data-grid { margin:10px 0 }
-@media (max-width:480px) {
-  .atlm-model-overview .model-data-grid { grid-template-columns:1fr; gap:0 }
-  .atlm-model-overview .model-data-grid .model-fact {
-    display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:baseline; gap:8px;
-    background:none; border-radius:0; border-bottom:1px solid var(--line); padding:8px 0;
+@media (max-width:800px) {
+  .model-summary { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .model-report-layout { grid-template-columns:minmax(0,1fr); gap:12px }
+  .model-report-layout:has(#atlm-model-methods:not([hidden])) .model-evaluation {
+    border-inline-start:0; padding-inline-start:0; border-top:1px solid var(--line); padding-top:12px;
   }
-  .atlm-model-overview .model-data-grid .model-number { text-align:right }
-  .model-methods li { padding:8px 12px }
 }
 .atlm-panel p,.model-section,.atlm-panel h5 { margin:12px 0 }
 .model-divider,.model-section,.atlm-engine-quality { padding-top:14px; border-top:1px solid var(--line); margin-top:16px }

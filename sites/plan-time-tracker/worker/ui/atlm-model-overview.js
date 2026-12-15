@@ -1,14 +1,26 @@
 export const atlmModelOverviewHtml = `
 <article class="panel atlm-model-overview" id="atlm-model-overview" aria-labelledby="atlm-model-overview-heading">
-  <h2 id="atlm-model-overview-heading" tabindex="-1">Модель прогноза по этапам</h2>
+  <header class="model-heading">
+    <h2 id="atlm-model-overview-heading" tabindex="-1">Модель прогноза по этапам</h2>
+    <div id="atlm-model-revision" class="model-heading-status"></div>
+  </header>
   <noscript>Для загрузки сведений о модели требуется JavaScript</noscript>
   <p id="atlm-model-live" role="status"></p>
   <div id="atlm-model-notice" class="model-notice" hidden></div>
   <div id="atlm-model-current"></div>
-  <section class="model-section" id="atlm-model-quality" aria-labelledby="atlm-model-quality-heading" hidden>
-    <h3 id="atlm-model-quality-heading" tabindex="-1">Проверка модели</h3>
-    <div id="atlm-model-report" aria-live="polite"></div>
-  </section>
+  <div class="model-section model-report-layout" id="atlm-model-quality" hidden>
+    <section id="atlm-model-methods" aria-labelledby="atlm-model-methods-heading" hidden>
+      <h3 id="atlm-model-methods-heading">Методы модели</h3>
+      <ul class="model-methods" id="atlm-model-method-list"></ul>
+    </section>
+    <section class="model-evaluation" aria-labelledby="atlm-model-quality-heading">
+      <div class="model-evaluation-header">
+        <h3 id="atlm-model-quality-heading" tabindex="-1">Проверка точности</h3>
+        <button id="atlm-model-current-report" type="button" hidden>Вернуться к активной ревизии</button>
+      </div>
+      <div id="atlm-model-report" aria-live="polite"></div>
+    </section>
+  </div>
   <details id="atlm-model-history" class="model-divider" hidden>
     <summary>История ревизий</summary>
     <div id="atlm-model-history-list"></div>
@@ -96,14 +108,16 @@ export const atlmModelOverviewScript = String.raw`
 
   function renderCurrent() {
     const current = get('current');
+    const revision = get('revision');
     const active = overview.activeRevision;
     current.replaceChildren();
+    revision.replaceChildren();
     if (!active) {
       current.append(element('p', 'Модель прогноза по этапам пока не назначена.'));
       return;
     }
     const serving = !stale && overview.servingModelRevisionId === active.modelRevisionId;
-    current.append(
+    revision.append(
       element('h3', 'Ревизия ' + active.revision),
       element('span', serving ? 'Выдаёт прогнозы' : stale ? 'Статус не подтверждён' : 'Недоступна',
         serving ? 'model-status model-status-active' : 'model-status model-status-invalid'),
@@ -113,22 +127,21 @@ export const atlmModelOverviewScript = String.raw`
         ? 'Источники обучения изменились. Модель недоступна для новых прогнозов.'
         : 'Не удалось подтвердить доступность модели для новых прогнозов.'));
     }
-    const facts = element('dl', null, 'model-data-grid');
+    const facts = element('dl', null, 'model-summary');
     facts.append(
-      fact('Этапов в обучении', format(active.stepCount)),
-      fact('Планов в обучении', format(active.planCount)),
+      fact('Обучающая выборка', cohort(active.stepCount, active.planCount)),
       fact('Основной метод', engines.find(([id]) => id === active.pointEngine)?.[1] ?? '—'),
-      fact('Зарегистрирована', date(active.created_at)),
-      fact('Активирована', date(active.activatedAt)),
+      fact('Регистрация', date(active.created_at)),
+      fact('Активация', date(active.activatedAt)),
     );
     current.append(facts);
   }
 
-  function renderMethods(report, evaluation, pointEngine) {
-    if (!evaluation?.engineFits) return;
-    const list = element('ul', null, 'model-methods');
+  function renderMethods(evaluation, pointEngine) {
+    const list = get('method-list');
+    list.replaceChildren();
     for (const [id, label] of engines) {
-      const fit = evaluation.engineFits[id];
+      const fit = evaluation?.engineFits?.[id];
       if (!fit) continue;
       const row = element('li', null);
       const status = fit.status === 'AVAILABLE' ? 'Обучен' : errors[fit.reason] ?? 'Недоступен';
@@ -138,76 +151,83 @@ export const atlmModelOverviewScript = String.raw`
       );
       list.append(row);
     }
-    report.append(element('h4', 'Методы в ревизии'), list);
+    get('methods').hidden = !list.childElementCount;
   }
 
   function renderEvaluation(report, evaluation) {
-    report.append(element('h4', 'Хронологическая проверка'));
     if (!Number.isSafeInteger(evaluation?.fitSteps) || !Number.isSafeInteger(evaluation?.controlSteps)) {
       report.append(element('p', 'В отчёте этой ревизии нет результатов хронологической проверки.'));
       return;
     }
 
-    const cohorts = element('dl', null, 'model-data-grid');
+    const cohorts = element('dl', null, 'model-report-facts');
     cohorts.append(
       fact('Обучение для проверки', cohort(evaluation.fitSteps, evaluation.fitPlans)),
       fact('Контрольная выборка', cohort(evaluation.controlSteps, evaluation.controlPlans)),
     );
-    if (Number.isFinite(evaluation.cutoff)) cohorts.append(fact('Начало контрольного периода', date(evaluation.cutoff)));
-    report.append(cohorts);
+    if (Number.isFinite(evaluation.cutoff)) cohorts.append(fact('Начало контроля', date(evaluation.cutoff)));
     if (evaluation.controlSteps === 0) {
-      report.append(element('p', 'Метрики не рассчитаны. В контрольной выборке нет этапов.'));
+      report.append(element('p', 'В контрольной выборке нет этапов. Ошибка прогноза не измерена.', 'model-explanation'), cohorts);
       return;
     }
     if (evaluation.fitSteps === 0) {
-      report.append(element('p', 'Метрики не рассчитаны. К началу контрольного периода ни один этап из ранних планов не был доступен для обучения проверочной модели.'));
+      report.append(
+        element('p', 'К началу контрольного периода не было доступных этапов для обучения проверочной модели. Сравнить прогнозы с фактом не удалось.', 'model-explanation'),
+        cohorts,
+      );
       return;
     }
+    report.append(cohorts);
     const grid = element('div', null, 'atlm-engine-grid');
     for (const [id, label] of engines) {
       const metric = evaluation.metrics?.[id];
       if (!(metric?.count > 0)) continue;
-      const row = element('article', null, 'atlm-engine-method');
-      const facts = element('dl', null);
+      const row = element('div', null, 'model-score');
+      const facts = element('dl', null, 'model-report-facts');
       if (Number.isFinite(metric.wape)) facts.append(fact('WAPE', format(metric.wape) + ' %'));
       if (Number.isFinite(metric.maeMs)) {
         facts.append(fact('Средняя абсолютная ошибка', format(metric.maeMs / millisecondsPerMinute) + ' мин'));
       }
       facts.append(fact('Проверено этапов', format(metric.count)));
-      row.append(element('h5', label), facts);
+      row.append(element('h4', label), facts);
       grid.append(row);
     }
     report.append(grid.childElementCount ? grid :
       element('p', 'Ни один метод не выдал прогнозы для контрольных этапов.'));
   }
 
-  function renderCalibration(report, calibration) {
-    report.append(element('h4', 'Интервал прогноза'));
+  function renderCalibration(report, evaluation) {
+    const calibration = evaluation?.calibration;
+    const section = element('div', null, 'model-calibration');
+    section.append(element('h4', 'Интервал прогноза'));
     if (calibration?.status === 'AVAILABLE') {
-      const facts = element('dl', null, 'model-data-grid');
-      facts.append(
-        fact('Калибровка', cohort(calibration.steps, calibration.plans)),
-        fact('Целевое покрытие', format(100 * calibration.nominalCoverage) + ' %'),
-      );
-      report.append(facts);
+      const facts = element('dl', null, 'model-report-facts');
+      facts.append(fact('Калибровка', cohort(calibration.steps, calibration.plans)));
+      if (Number.isFinite(calibration.nominalCoverage)) {
+        facts.append(fact('Целевое покрытие', format(100 * calibration.nominalCoverage) + ' %'));
+      }
+      section.append(facts);
     } else {
-      const explanation = calibration?.reason === 'INSUFFICIENT_CALIBRATION_GROUPS'
-        ? ' Для калибровки не хватило проверенных этапов или независимых планов.' : '';
-      report.append(element('p', 'Интервал прогноза недоступен.' + explanation));
+      const text = evaluation?.metrics?.RIDGE?.count === 0
+        ? 'Не рассчитан. Для калибровки нужны сравнения прогнозов Ridge с фактом.'
+        : calibration?.reason === 'INSUFFICIENT_CALIBRATION_GROUPS'
+          ? 'Не рассчитан. Для калибровки мало проверенных этапов или планов.'
+          : 'Недоступен.';
+      section.append(element('p', text));
     }
+    report.append(section);
   }
 
   function renderQuality() {
     const { evaluation, revision, pointEngine, modelRevisionId } = detail;
     const report = get('report');
-    get('quality-heading').textContent = 'Проверка ревизии ' + revision;
+    const historical = modelRevisionId !== overview.activeModelRevisionId;
+    get('quality-heading').textContent = historical ? 'Проверка ревизии ' + revision : 'Проверка точности';
+    get('current-report').hidden = !historical || !overview.activeModelRevisionId;
     report.replaceChildren();
-    if (modelRevisionId !== overview.activeModelRevisionId && overview.activeModelRevisionId) {
-      report.append(button('Вернуться к активной ревизии', () => void select(overview.activeModelRevisionId, true)));
-    }
-    renderMethods(report, evaluation, pointEngine);
+    renderMethods(evaluation, pointEngine);
     renderEvaluation(report, evaluation);
-    renderCalibration(report, evaluation?.calibration);
+    renderCalibration(report, evaluation);
   }
 
   function renderHistory() {
@@ -244,7 +264,9 @@ export const atlmModelOverviewScript = String.raw`
     detailRequest = controller;
     const heading = get('quality-heading');
     const report = get('report');
-    heading.textContent = 'Проверка модели';
+    heading.textContent = 'Проверка точности';
+    get('methods').hidden = true;
+    get('current-report').hidden = true;
     if (focus) heading.focus();
     report.replaceChildren(element('p', 'Загружаем результаты проверки…'));
     try {
@@ -312,6 +334,7 @@ export const atlmModelOverviewScript = String.raw`
   }
 
   get('more-revisions').addEventListener('click', () => void loadPage(true, true));
+  get('current-report').addEventListener('click', () => void select(overview.activeModelRevisionId, true));
   window.addEventListener('plan-time-tracker:view-changed', ({ detail: view }) => {
     viewing = view.view === 'settings';
     if (!viewing) {
