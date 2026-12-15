@@ -1,5 +1,6 @@
 import {requireStepSchema,stepSchemaReady} from './step-scope.js';
 import {STEP_RECIPE, validateStepModel, stepServingState} from './step-model.js';
+import { readStepIssuedPerformance } from './step-evidence.js';
 import {listStepDatasets,allStepRows,freezeStepSources,isStepRevision,prepareStepDataset,readStepEntity,stepEntity,stepIdFor} from './step-dataset.js';
 import {
   appError, canonical, dbAll, dbFirst, ensureOwner, hashCommandInput, isPlainRecord,
@@ -1310,8 +1311,11 @@ async function readStepModel(db,ownerId,args,nowMs) {
   if(args.view==='detail'){
     const a=JSON.parse(row.artifact_json), b=JSON.parse(row.bundle_json);
     const active=await stepServingState(db,ownerId);
+    const issuedPerformance = await stepSchemaReady(db)
+      ? await readStepIssuedPerformance(db, ownerId, id, nowMs)
+      : null;
     return {modelRevisionId:id,revision:row.revision,datasetRevisionId:row.dataset_id,observationUnit:'STEP',metric:a.metric,
-      pointEngine:a.pointEngine,stepCount:a.stepCount,planCount:a.planCount,evaluation:b.evaluation,activeModelRevisionId:active.id,
+      pointEngine:a.pointEngine,stepCount:a.stepCount,planCount:a.planCount,evaluation:b.evaluation,issuedPerformance,activeModelRevisionId:active.id,
       activationVersion:active.version,datasetDigest:a.datasetDigest};
   }
   const fileKind=args.fileKind??'BUNDLE',selector={storageId:id,fileKind};

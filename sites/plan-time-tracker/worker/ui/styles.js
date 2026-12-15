@@ -310,6 +310,9 @@ dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:12px
   border-radius:0 6px 6px 0; background:#bcb9ff0a;
 }
 .model-score h4,.model-calibration h4 { margin:0; font-size:1rem }
+.model-issued-results { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); gap:14px 20px; margin-block:12px }
+.atlm-model-overview .model-performance-period,.atlm-model-overview .model-score p { color:var(--muted); margin:6px 0 }
+.model-training-report { border-top:1px solid var(--line); padding-top:10px; margin-top:12px }
 .model-calibration { border-top:1px solid var(--line); margin-top:10px; padding-top:10px }
 .atlm-model-overview .model-calibration p { color:var(--muted); margin:4px 0 0 }
 .model-revision-list { list-style:none; padding:0; display:grid; gap:8px }

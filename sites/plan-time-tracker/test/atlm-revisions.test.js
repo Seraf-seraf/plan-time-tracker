@@ -1331,6 +1331,23 @@ test('STEP model registration validates all sources, has independent activation 
   const register=async()=>accepted(await commit(c,REGISTER,await upload(c,REGISTER,{datasetRevisionId},bundle))).modelRevisionId;
   const a=await register(),b=await register();
   assert.equal((await tool(c,MODELS,{view:'detail',modelRevisionId:a})).activeModelRevisionId,null);
+  const performance = async (id) => (await tool(c, MODELS, { view: 'detail', modelRevisionId: id })).issuedPerformance;
+  assert.equal((await performance(a)).releasedAt, null);
+  const prepareTarget = async (mode = 'SEQUENTIAL') => {
+    const target = crypto.randomUUID();
+    await ok(c, 'CreatePlan', { planId: target, title: 'Issued forecast', observationUnit: 'STEP', schedule: { mode },
+      planText: '# Forecast\n\n## Этап 1. First\nAction', planCreatedAt: { precision: 'dateOnly', on: '2026-10-01', timeZone: 'UTC' } });
+    const stepId = c.db.sqlite.prepare('SELECT step_id FROM plan_steps WHERE plan_id=?').get(target).step_id;
+    const { currentRequirementsDigest } = await tool(c, 'GetTaskAssessment', { planId: target, stepId, schemaVersion: undefined });
+    const input = await atlmAssessment(c, target, taskV4(), {
+      stepId, expectedRequirementsDigest: currentRequirementsDigest, predictionRequest: { method: 'ATLM', methodVersion: 1 },
+    });
+    await ok(c, 'RecordAssessment', input, 0);
+    return { target, stepId, input };
+  };
+  const old = await prepareTarget();
+  c.advance(1000);
+  const releasedAt = c.now();
   const activate=(id,previous,version)=>({commandId:crypto.randomUUID(),modelRevisionId:id,expectedActiveModelRevisionId:previous,
     expectedActivationVersion:version,reason:'Проверка переключения STEP'});
   await tool(c,ACTIVATE,activate(a,null,0));await tool(c,ACTIVATE,activate(b,a,1));
@@ -1352,13 +1369,19 @@ test('STEP model registration validates all sources, has independent activation 
   assert.equal(firstPage.value.servingModelRevisionId, a);
   assert.equal(firstPage.value.sourceProblem, null);
   assert.equal(c.db.sqlite.prepare('SELECT count(*) n FROM estimation_active_revisions').get().n,0);
-  const target=crypto.randomUUID();
-  await ok(c,'CreatePlan',{planId:target,title:'Shadow forecast',observationUnit:'STEP',schedule:{mode:'SEQUENTIAL'},
-    planText:'# Forecast\n\n## Этап 1. First\nAction',planCreatedAt:{precision:'dateOnly',on:'2026-10-01',timeZone:'UTC'}});
-  const stepId=c.db.sqlite.prepare('SELECT step_id FROM plan_steps WHERE plan_id=?').get(target).step_id;
-  const {currentRequirementsDigest}=await tool(c,'GetTaskAssessment',{planId:target,stepId,schemaVersion:undefined});
-  const input=await atlmAssessment(c,target,taskV4(),{stepId,expectedRequirementsDigest:currentRequirementsDigest,predictionRequest:{method:'ATLM',methodVersion:1}});
-  await ok(c,'RecordAssessment',input,0);await ok(c,'StartPlan',{planId:target},0);
+  await ok(c, 'StartPlan', { planId: old.target }, 0);
+  await ok(c, 'SetStepStatus', { stepId: old.stepId, status: 'RUNNING' }, 1);
+  c.advance(30000);
+  await ok(c, 'SetStepStatus', { stepId: old.stepId, status: 'DONE' }, 2);
+  await ok(c, 'FinishPlan', { planId: old.target }, 1);
+  assert.equal((await performance(a)).plansWithForecasts, 0);
+  const { target, stepId, input } = await prepareTarget();
+  await ok(c, 'StartPlan', { planId: target }, 0);
+  const waiting = await performance(a);
+  assert.equal(waiting.releasedAt, releasedAt);
+  assert.equal(waiting.plansWithForecasts, 1);
+  assert.deepEqual(waiting.plan, { issuedCount: 1, comparedCount: 0, maeMs: null, wapePercent: null });
+  assert.deepEqual(waiting.step, waiting.plan);
   await ok(c,'SetStepStatus',{stepId,status:'RUNNING'},1);c.advance(15000);
   const estimate=async()=>(await mcp(c,'GetSavedEstimate',{planId:target})).value.result.structuredContent;
   assert.equal((await estimate()).remaining.pointMs,35000);
@@ -1379,6 +1402,26 @@ test('STEP model registration validates all sources, has independent activation 
   assert.equal(updated.current.serverEstimation.status, 'AVAILABLE');
   assert.deepEqual(updated.steps, result.steps);
   assert.equal(updated.remaining.steps[0].stepActiveMs, 55000);
+  await ok(c, 'SetStepStatus', { stepId, status: 'DONE' }, 5);
+  await ok(c, 'FinishPlan', { planId: target }, 1);
+  const http = await call(c, '/api/tracker/model-revisions?view=detail&modelRevisionId=' + encodeURIComponent(a));
+  assert.equal(http.status, 200);
+  assert.deepEqual(http.value.issuedPerformance, {
+    releasedAt, plansWithForecasts: 1,
+    plan: { issuedCount: 1, comparedCount: 1, maeMs: 65000, wapePercent: 6500000 / 115000 },
+    step: { issuedCount: 1, comparedCount: 1, maeMs: 5000, wapePercent: 500000 / 55000 },
+  });
+  assert.equal((await performance(b)).plansWithForecasts, 0);
+  const unknown = await prepareTarget('UNKNOWN');
+  await ok(c, 'StartPlan', { planId: unknown.target }, 0);
+  await ok(c, 'SetStepStatus', { stepId: unknown.stepId, status: 'RUNNING' }, 1);
+  c.advance(60000);
+  await ok(c, 'SetStepStatus', { stepId: unknown.stepId, status: 'DONE' }, 2);
+  await ok(c, 'FinishPlan', { planId: unknown.target }, 1);
+  const byStep = await performance(b);
+  assert.equal(byStep.plansWithForecasts, 1);
+  assert.equal(byStep.plan.issuedCount, 0);
+  assert.deepEqual(byStep.step, { issuedCount: 1, comparedCount: 1, maeMs: 10000, wapePercent: 100 / 6 });
   await ok(c,'DeletePlan',{planId},2);
   await expectError(c,ACTIVATE,activate(a,b,4),'MODEL_SOURCES_CHANGED');
   const invalidated = await readRegistry();
@@ -1387,5 +1430,8 @@ test('STEP model registration validates all sources, has independent activation 
   assert.equal(invalidated.value.servingModelRevisionId, null);
   assert.equal(invalidated.value.sourceProblem, 'MODEL_SOURCES_CHANGED');
   assert.equal((await estimate()).modelRevisionId,a);
+  assert.equal((await performance(b)).step.comparedCount, 1);
+  await ok(c, 'DeletePlan', { planId: target }, 2);
+  assert.equal((await performance(a)).plansWithForecasts, 0);
 
 });

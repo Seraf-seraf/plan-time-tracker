@@ -15,7 +15,7 @@ export const atlmModelOverviewHtml = `
     </section>
     <section class="model-evaluation" aria-labelledby="atlm-model-quality-heading">
       <div class="model-evaluation-header">
-        <h3 id="atlm-model-quality-heading" tabindex="-1">Проверка точности</h3>
+        <h3 id="atlm-model-quality-heading" tabindex="-1">Точность на новых планах</h3>
         <button id="atlm-model-current-report" type="button" hidden>Вернуться к активной ревизии</button>
       </div>
       <div id="atlm-model-report" aria-live="polite"></div>
@@ -218,16 +218,56 @@ export const atlmModelOverviewScript = String.raw`
     report.append(section);
   }
 
+  function renderIssuedPerformance(report, performance) {
+    if (!performance) {
+      report.append(element('p', 'Статистика выданных прогнозов недоступна.'));
+      return;
+    }
+    if (performance.releasedAt === null) {
+      report.append(element('p', 'У этой ревизии ещё не было активации.'));
+      return;
+    }
+    const release = element('p', null, 'model-performance-period');
+    release.append('Планы, созданные после ', date(performance.releasedAt), '.');
+    report.append(release);
+    if (!performance.plansWithForecasts) {
+      report.append(element('p', 'Для этих планов пока нет зафиксированных прогнозов.', 'model-explanation'));
+      return;
+    }
+    report.append(element('p', 'Планов с прогнозами ' + format(performance.plansWithForecasts)));
+    const results = element('div', null, 'model-issued-results');
+    for (const [label, metrics] of [['По этапам', performance.step], ['По планам целиком', performance.plan]]) {
+      const sample = element('div', null, 'model-score');
+      sample.append(element('h4', label));
+      const facts = element('dl', null, 'model-report-facts');
+      facts.append(fact('Сверено с фактом', format(metrics.comparedCount) + ' из ' + format(metrics.issuedCount)));
+      if (Number.isFinite(metrics.maeMs)) {
+        facts.append(fact('Средняя абсолютная ошибка', format(metrics.maeMs / millisecondsPerMinute) + ' мин'));
+      }
+      if (Number.isFinite(metrics.wapePercent)) facts.append(fact('WAPE', format(metrics.wapePercent) + ' %'));
+      sample.append(facts);
+      if (!metrics.issuedCount) sample.append(element('p', 'Нет точечных прогнозов.', 'muted'));
+      else if (!metrics.comparedCount) sample.append(element('p', 'Пока нет полного замера завершённой работы.', 'muted'));
+      results.append(sample);
+    }
+    report.append(results);
+  }
+
   function renderQuality() {
-    const { evaluation, revision, pointEngine, modelRevisionId } = detail;
+    const { evaluation, issuedPerformance, revision, pointEngine, modelRevisionId } = detail;
     const report = get('report');
     const historical = modelRevisionId !== overview.activeModelRevisionId;
-    get('quality-heading').textContent = historical ? 'Проверка ревизии ' + revision : 'Проверка точности';
+    const training = element('details', null, 'model-training-report');
+    training.open = report.querySelector('.model-training-report')?.open ?? false;
+    training.append(element('summary', 'Учебная проверка'));
+    get('quality-heading').textContent = historical ? 'Точность ревизии ' + revision : 'Точность на новых планах';
     get('current-report').hidden = !historical || !overview.activeModelRevisionId;
     report.replaceChildren();
     renderMethods(evaluation, pointEngine);
-    renderEvaluation(report, evaluation);
-    renderCalibration(report, evaluation);
+    renderIssuedPerformance(report, issuedPerformance);
+    renderEvaluation(training, evaluation);
+    renderCalibration(training, evaluation);
+    report.append(training);
   }
 
   function renderHistory() {
@@ -264,7 +304,7 @@ export const atlmModelOverviewScript = String.raw`
     detailRequest = controller;
     const heading = get('quality-heading');
     const report = get('report');
-    heading.textContent = 'Проверка точности';
+    heading.textContent = 'Точность на новых планах';
     get('methods').hidden = true;
     get('current-report').hidden = true;
     if (focus) heading.focus();

@@ -30,6 +30,7 @@ await page.clock.install({ time: c.now() });
 const requests = [], errors = [];
 let controlled = false, estimateError = false, estimate, holdPlan = null, heldStarted, releaseHeld, heldFinished;
 let failRegistry = true;
+let issuedReport;
 page.on('pageerror', error => errors.push(error.message));
 const json = (route, value, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });
 const unavailable = route => json(route, { error: { message: 'Fixture unavailable' } }, 503);
@@ -57,7 +58,12 @@ await page.route('**/*', async route => {
   const response = await c.worker.fetch(new Request(url, { method: request.method(), headers: {
     'content-type': 'application/json', 'oai-authenticated-user-id': OWNER,
   }, ...(request.postData() ? { body: request.postData() } : {}) }), { DB: c.db });
-  await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
+  const body = await response.text();
+  if (issuedReport && response.ok && url.pathname === '/api/tracker/model-revisions'
+      && url.searchParams.get('view') === 'detail' && url.searchParams.get('modelRevisionId') === activeId) {
+    return json(route, { ...JSON.parse(body), issuedPerformance: issuedReport });
+  }
+  await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body });
 });
 
 const forecast = () => page.locator('.atlm-plan-estimate');
@@ -272,12 +278,16 @@ try {
   assert.equal(await current.locator('time[datetime]').count(), 2);
   const quality = settings.locator('#atlm-model-quality');
   await quality.getByText('Ridge · основной', { exact: true }).waitFor();
-  await quality.getByText(/К началу контрольного периода не было доступных этапов/).waitFor();
+  await quality.getByText('Для этих планов пока нет зафиксированных прогнозов.', { exact: true }).waitFor();
+  const training = quality.locator('.model-training-report');
+  assert.equal(await training.evaluate(node => node.open), false);
+  await training.locator('summary').click();
+  await training.getByText(/К началу контрольного периода не было доступных этапов/).waitFor();
   assert.equal(await quality.getByText('Обучен', { exact: true }).count(), 2);
   assert.match(await quality.innerText(), /Контрольная выборка\s+12 этапов из 2 планов/);
   assert.equal(await quality.getByText('WAPE', { exact: true }).count(), 0);
   assert.match(await quality.innerText(), /Для калибровки нужны сравнения прогнозов Ridge с фактом/);
-  const cutoff = quality.locator('time');
+  const cutoff = training.locator('time');
   assert.match(await cutoff.innerText(), /15:33/);
   await page.setViewportSize({ width: 320, height: 1000 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
@@ -291,7 +301,6 @@ try {
   const desktopMethods = await methods.boundingBox();
   const desktopCheck = await check.boundingBox();
   assert.ok(desktopMethods.x + desktopMethods.width <= desktopCheck.x);
-  await settings.screenshot({ path: resolve(artifacts, 'step-model-settings-1440.png') });
   await page.locator('#tz').selectOption('Europe/Moscow');
   await page.locator('#settings button').click();
   await cutoff.filter({ hasText: '12:33' }).waitFor();
@@ -299,15 +308,29 @@ try {
   await page.locator('#settings button').click();
   await cutoff.filter({ hasText: '15:33' }).waitFor();
 
+  issuedReport = { releasedAt: c.now(), plansWithForecasts: 3,
+    step: { issuedCount: 6, comparedCount: 4, maeMs: 120000, wapePercent: 23.5 },
+    plan: { issuedCount: 2, comparedCount: 1, maeMs: 240000, wapePercent: null } };
+  await page.locator('[data-view="plans"]').click();
+  await navSettings.click();
+  await quality.getByRole('heading', { name: 'Точность на новых планах', exact: true }).waitFor();
+  await quality.getByText('23,5 %', { exact: true }).waitFor();
+  assert.match(await quality.innerText(), /Сверено с фактом\s+4 из 6/);
+  assert.match(await quality.innerText(), /Сверено с фактом\s+1 из 2/);
+  assert.equal(await training.evaluate(node => node.open), false);
+  await settings.screenshot({ path: resolve(artifacts, 'step-model-settings-1440.png') });
+
   await history.locator('summary').click();
   await history.getByRole('button', { name: 'Ревизия 5', exact: true }).click();
-  await quality.getByRole('heading', { name: 'Проверка ревизии 5', exact: true }).waitFor();
+  await quality.getByRole('heading', { name: 'Точность ревизии 5', exact: true }).waitFor();
+  await quality.getByText('У этой ревизии ещё не было активации.', { exact: true }).waitFor();
+  await training.locator('summary').click();
   assert.match(await quality.innerText(), /31,5/);
   assert.match(await quality.innerText(), /Средняя абсолютная ошибка\s+2 мин/);
   assert.match(await quality.innerText(), /Целевое покрытие\s+80\s*%/);
   assert.equal(await quality.getByText('WAPE', { exact: true }).count(), 1);
   await quality.getByRole('button', { name: 'Вернуться к активной ревизии' }).click();
-  await quality.getByRole('heading', { name: 'Проверка точности', exact: true }).waitFor();
+  await quality.getByRole('heading', { name: 'Точность на новых планах', exact: true }).waitFor();
   await history.getByRole('button', { name: 'Показать ещё ревизии' }).click();
   assert.equal(await history.getByRole('button', { name: 'Ревизия 4', exact: true }).getAttribute('aria-current'), 'true');
   await ok(c, 'DeletePlan', { planId: otherPlan }, 0);
