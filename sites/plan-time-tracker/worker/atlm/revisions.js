@@ -1283,8 +1283,26 @@ async function readStepModel(db,ownerId,args,nowMs) {
       "revision,id AS modelRevisionId,dataset_id AS datasetRevisionId,created_at,json_extract(artifact_json,'$.stepCount') AS stepCount,json_extract(artifact_json,'$.planCount') AS planCount";
     const records=await dbAll(db,`SELECT ${fields} FROM ${table} WHERE owner_id=? AND ${column}<? ORDER BY ${column} DESC LIMIT ?`,ownerId,after,limit+1);
     const list=records.slice(0,limit);
-    const active=await dbFirst(db,'SELECT model_id,version FROM atlm_step_activations WHERE owner_id=? ORDER BY version DESC LIMIT 1',ownerId);
-    return {observationUnit:'STEP',activeModelRevisionId:active?.model_id??null,activationVersion:active?.version??0,[activations?'activations':'models']:list,nextCursor:records.length>limit?String(list.at(-1)[column]):null};
+    const active = await dbFirst(db, `SELECT a.model_id AS modelRevisionId,a.version,a.activated_at AS activatedAt,
+      m.revision,m.created_at,json_extract(m.artifact_json,'$.stepCount') AS stepCount,
+      json_extract(m.artifact_json,'$.planCount') AS planCount,
+      json_extract(m.artifact_json,'$.pointEngine') AS pointEngine,h.valid
+      FROM atlm_step_activations a JOIN atlm_step_models m ON m.owner_id=a.owner_id AND m.id=a.model_id
+      JOIN atlm_step_model_health h ON h.owner_id=m.owner_id AND h.id=m.id
+      WHERE a.owner_id=? ORDER BY a.version DESC LIMIT 1`, ownerId);
+    const { version, valid, ...activeRevision } = active ?? {};
+    return {
+      observationUnit: 'STEP',
+      activeModelRevisionId: active?.modelRevisionId ?? null,
+      activationVersion: version ?? 0,
+      ...(activations ? { activations: list } : {
+        models: list,
+        activeRevision: active ? activeRevision : null,
+        servingModelRevisionId: valid ? active.modelRevisionId : null,
+        sourceProblem: active && !valid ? 'MODEL_SOURCES_CHANGED' : null,
+      }),
+      nextCursor: records.length > limit ? String(list.at(-1)[column]) : null,
+    };
   }
   const id=args.modelRevisionId;
   const row=await dbFirst(db,'SELECT * FROM atlm_step_models WHERE owner_id=? AND id=?',ownerId,id);

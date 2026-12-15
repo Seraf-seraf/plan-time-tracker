@@ -11,7 +11,7 @@ import { materializeAtlmRevisionFile } from '../worker/atlm/revision-files.js';
 import { readAtlmTeacherDataset, summarizeAtlmTeacherMode } from '../worker/atlm/teacher-dataset.js';
 import { createWorker } from '../worker/index.js';
 import { teacherAnnotation } from './fixtures/atlm-revisions.mjs';
-import { atlmAssessment, completeAtlm, legacyPlanContext as context, upgradeToSteps, mcp, ok, OWNER, plannedAtlm, taskV4 } from './fixtures/tracker-db.mjs';
+import { atlmAssessment, call, completeAtlm, legacyPlanContext as context, upgradeToSteps, mcp, ok, OWNER, plannedAtlm, taskV4 } from './fixtures/tracker-db.mjs';
 
 const SNAPSHOT = 'CreateTrainingSnapshot';
 const SAVE_DATASET = 'SaveDatasetRevision';
@@ -1341,6 +1341,16 @@ test('STEP model registration validates all sources, has independent activation 
   const exported=await download(c,MODELS,{modelRevisionId:a,fileKind:'ARTIFACT'});
   assert.equal(predictStep(exported.value,d.rows[0].features).pointMs,50000);
   assert.equal((await tool(c,MODELS,{view:'list',observationUnit:'STEP'})).models.length,2);
+  const readRegistry = () => call(c, '/api/tracker/model-revisions?view=list&observationUnit=STEP&limit=1');
+  const firstPage = await readRegistry();
+  assert.equal(firstPage.status, 200);
+  assert.equal(firstPage.value.models[0].modelRevisionId, b);
+  assert.equal(firstPage.value.activeRevision.modelRevisionId, a);
+  assert.equal(firstPage.value.activeRevision.activatedAt, c.now());
+  assert.equal(firstPage.value.activeRevision.pointEngine, 'RIDGE');
+  assert.equal(firstPage.value.activeRevision.stepCount, 2);
+  assert.equal(firstPage.value.servingModelRevisionId, a);
+  assert.equal(firstPage.value.sourceProblem, null);
   assert.equal(c.db.sqlite.prepare('SELECT count(*) n FROM estimation_active_revisions').get().n,0);
   const target=crypto.randomUUID();
   await ok(c,'CreatePlan',{planId:target,title:'Shadow forecast',observationUnit:'STEP',schedule:{mode:'SEQUENTIAL'},
@@ -1371,6 +1381,11 @@ test('STEP model registration validates all sources, has independent activation 
   assert.equal(updated.remaining.steps[0].stepActiveMs, 55000);
   await ok(c,'DeletePlan',{planId},2);
   await expectError(c,ACTIVATE,activate(a,b,4),'MODEL_SOURCES_CHANGED');
+  const invalidated = await readRegistry();
+  assert.equal(invalidated.status, 200);
+  assert.equal(invalidated.value.activeRevision.modelRevisionId, b);
+  assert.equal(invalidated.value.servingModelRevisionId, null);
+  assert.equal(invalidated.value.sourceProblem, 'MODEL_SOURCES_CHANGED');
   assert.equal((await estimate()).modelRevisionId,a);
 
 });

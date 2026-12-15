@@ -277,6 +277,16 @@ dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:12px
 .settings-grid { display:grid; gap:20px; grid-template-columns:1fr 1fr }
 .settings-grid p { margin:12px 0 }
 .atlm-model-overview { grid-column:1/-1 }
+.model-revision-list { list-style:none; padding:0; display:grid; gap:8px }
+.model-revision-list li { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:10px; border-radius:12px; background:#bcb9ff0a }
+.model-revision-list [aria-current="true"] { border-color:var(--accent) }
+#atlm-model-quality .atlm-engine-method h4 { margin:0 }
+#atlm-model-quality .model-fact { padding:8px 0; background:none }
+@media (max-width:480px) {
+  #atlm-model-current .model-data-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+  #atlm-model-current .model-fact { padding:12px }
+  #atlm-model-current .model-fact:last-child { grid-column:1/-1 }
+}
 .atlm-panel p,.model-section,.atlm-panel h5 { margin:12px 0 }
 .model-divider,.model-section,.atlm-engine-quality { padding-top:14px; border-top:1px solid var(--line); margin-top:16px }
 .model-sources { display:flex; flex-wrap:wrap; gap:12px; border:0; margin:14px 0; padding:0 }
