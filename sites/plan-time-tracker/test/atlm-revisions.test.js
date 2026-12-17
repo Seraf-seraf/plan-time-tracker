@@ -1422,15 +1422,62 @@ test('STEP model registration validates all sources, has independent activation 
   assert.equal(byStep.plansWithForecasts, 1);
   assert.equal(byStep.plan.issuedCount, 0);
   assert.deepEqual(byStep.step, { issuedCount: 1, comparedCount: 1, maeMs: 10000, wapePercent: 100 / 6 });
-  await ok(c,'DeletePlan',{planId},2);
+  const duringDeletion = await prepareTarget();
+  const expectedStart = await tool(c, 'GetSavedEstimate', { planId: duringDeletion.target, schemaVersion: undefined });
+  assert.equal(expectedStart.sourceValid, true);
+  let deletedDuringStart = false;
+  const prepare = c.db.prepare;
+  const mock = t.mock.method(c.db, 'prepare', function(sql) {
+    const statement = prepare.call(this, sql);
+    if (!sql.includes('INSERT OR IGNORE INTO command_receipts') || !sql.includes('SELECT version FROM plans')) {
+      return statement;
+    }
+    const bind = statement.bind.bind(statement);
+    statement.bind = (...args) => {
+      const bound = bind(...args);
+      const run = bound.run.bind(bound);
+      bound.run = async () => {
+        mock.mock.restore();
+        await ok(c, 'DeletePlan', { planId }, 2);
+        deletedDuringStart = true;
+        return run();
+      };
+      return bound;
+    };
+    return statement;
+  });
+  await ok(c, 'StartPlan', { planId: duringDeletion.target }, 0);
+  assert.equal(deletedDuringStart, true);
+  const captured = await tool(c, 'GetSavedEstimate', { planId: duringDeletion.target, schemaVersion: undefined });
+  assert.equal(captured.sourceValid, false);
+  assert.deepEqual(captured.serverEstimation, expectedStart.serverEstimation);
   await expectError(c,ACTIVATE,activate(a,b,4),'MODEL_SOURCES_CHANGED');
   const invalidated = await readRegistry();
   assert.equal(invalidated.status, 200);
   assert.equal(invalidated.value.activeRevision.modelRevisionId, b);
-  assert.equal(invalidated.value.servingModelRevisionId, null);
+  assert.equal(invalidated.value.servingModelRevisionId, b);
   assert.equal(invalidated.value.sourceProblem, 'MODEL_SOURCES_CHANGED');
   assert.equal((await estimate()).modelRevisionId,a);
   assert.equal((await performance(b)).step.comparedCount, 1);
+
+  const afterDeletion = await prepareTarget();
+  const readAfterDeletion = async () =>
+    (await tool(c, 'GetSavedEstimate', { planId: afterDeletion.target, schemaVersion: undefined }));
+  const planned = await readAfterDeletion();
+  assert.equal(planned.sourceValid, false);
+  assert.equal(planned.modelRevisionId, b);
+  assert.equal(planned.steps[0].forecastsByEngine.RIDGE.pointMs, 50000);
+  assert.equal(planned.steps[0].forecastsByEngine.BAYESIAN.pointMs, 50000);
+  assert.equal(planned.serverEstimation.pointMs, 50000);
+  const assessment = await tool(c, 'GetTaskAssessment', {
+    planId: afterDeletion.target, stepId: afterDeletion.stepId, schemaVersion: undefined,
+  });
+  assert.equal(assessment.latestAssessment.serverEstimation.pointMs, 50000);
+  await ok(c, 'StartPlan', { planId: afterDeletion.target }, 0);
+  const started = await readAfterDeletion();
+  assert.equal(started.sourceValid, false);
+  assert.deepEqual(started.serverEstimation, planned.serverEstimation);
+  assert.equal((await performance(b)).step.issuedCount, 3);
   await ok(c, 'DeletePlan', { planId: target }, 2);
   assert.equal((await performance(a)).plansWithForecasts, 0);
 

@@ -122,10 +122,10 @@ export const atlmModelOverviewScript = String.raw`
       element('span', serving ? 'Выдаёт прогнозы' : stale ? 'Статус не подтверждён' : 'Недоступна',
         serving ? 'model-status model-status-active' : 'model-status model-status-invalid'),
     );
-    if (!serving && !stale) {
-      current.append(element('p', overview.sourceProblem === 'MODEL_SOURCES_CHANGED'
-        ? 'Источники обучения изменились. Модель недоступна для новых прогнозов.'
-        : 'Не удалось подтвердить доступность модели для новых прогнозов.'));
+    if (serving && overview.sourceProblem === 'MODEL_SOURCES_CHANGED') {
+      current.append(element('p', 'Источники обучения изменились. Модель продолжает выдавать прогнозы.'));
+    } else if (!serving && !stale) {
+      current.append(element('p', 'Не удалось подтвердить доступность модели для новых прогнозов.'));
     }
     const facts = element('dl', null, 'model-summary');
     facts.append(

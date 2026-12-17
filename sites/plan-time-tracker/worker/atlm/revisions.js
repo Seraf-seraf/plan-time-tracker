@@ -1299,7 +1299,7 @@ async function readStepModel(db,ownerId,args,nowMs) {
       ...(activations ? { activations: list } : {
         models: list,
         activeRevision: active ? activeRevision : null,
-        servingModelRevisionId: valid ? active.modelRevisionId : null,
+        servingModelRevisionId: active?.modelRevisionId ?? null,
         sourceProblem: active && !valid ? 'MODEL_SOURCES_CHANGED' : null,
       }),
       nextCursor: records.length > limit ? String(list.at(-1)[column]) : null,

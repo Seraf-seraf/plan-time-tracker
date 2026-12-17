@@ -57,8 +57,7 @@ export async function readStepIssuedPerformance(db, ownerId, modelRevisionId, no
       FROM plans p JOIN atlm_step_starts s USING(owner_id,plan_id)
       WHERE p.owner_id=?1 AND p.registered_at>?3 AND p.deleted_at IS NULL
         AND s.captured_at=p.first_started_at AND s.captured_at>=p.registered_at AND s.captured_at<=?4
-        AND json_extract(s.snapshot_json,'$.modelRevisionId')=?2
-        AND json_extract(s.snapshot_json,'$.sourceValid')=1`, ownerId, modelRevisionId, releasedAt, nowMs);
+        AND json_extract(s.snapshot_json,'$.modelRevisionId')=?2`, ownerId, modelRevisionId, releasedAt, nowMs);
     for (const row of rows) {
       const forecastSteps = JSON.parse(row.steps);
       if (row.plan_point === null && !forecastSteps.length) continue;

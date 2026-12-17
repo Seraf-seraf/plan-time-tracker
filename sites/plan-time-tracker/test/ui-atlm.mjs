@@ -336,8 +336,8 @@ try {
   await ok(c, 'DeletePlan', { planId: otherPlan }, 0);
   await page.locator('[data-view="plans"]').click();
   await navSettings.click();
-  await current.getByText('Источники обучения изменились.', { exact: false }).waitFor();
-  assert.equal(await revisionStatus.getByText('Выдаёт прогнозы', { exact: true }).count(), 0);
+  await current.getByText('Источники обучения изменились. Модель продолжает выдавать прогнозы.', { exact: true }).waitFor();
+  await revisionStatus.getByText('Выдаёт прогнозы', { exact: true }).waitFor();
   const registryReads = requests.filter(r => r.path === '/api/tracker/model-revisions');
   assert.ok(registryReads.every(r => r.method === 'GET'));
   assert.ok(registryReads.filter(r => r.query.get('view') === 'list')

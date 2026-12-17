@@ -161,7 +161,7 @@ export function predictStep(artifact, features, revision = {}) {
         : {
             status: 'UNAVAILABLE',
             pointMs: null,
-            reason: fit?.reason ?? revision.reason ?? 'NO_ACTIVE_STEP_MODEL',
+            reason: fit?.reason ?? 'NO_ACTIVE_STEP_MODEL',
           };
   }
   const main = forecastsByEngine.RIDGE;
@@ -212,9 +212,8 @@ export async function stepServingState(db, ownerId) {
     id: row?.model_id ?? null,
     version: row?.version ?? 0,
     sourceValid: row ? Boolean(row.valid) : null,
-    reason: row && !row.valid ? 'MODEL_SOURCES_CHANGED' : null,
     calibration: row?.calibration ? JSON.parse(row.calibration) : null,
-    artifact: row?.valid ? JSON.parse(row.artifact_json) : null,
+    artifact: row ? JSON.parse(row.artifact_json) : null,
   };
 }
 

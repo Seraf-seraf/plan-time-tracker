@@ -689,10 +689,7 @@ async function executeTrackerCommand(db, identity, envelope, channel, nowMs) {
         );
         if (input.stepId) {
           calculatedAfterStart = serverEstimation.forecastScope === 'STEP_REVISION';
-          predictionInputKey = JSON.stringify([
-            serverEstimation.activationVersion ?? 0,
-            serverEstimation.modelSourceValid == null ? null : Number(serverEstimation.modelSourceValid),
-          ]);
+          predictionInputKey = serverEstimation.activationVersion ?? 0;
         } else if (usesTrainedModel(serverEstimation)) {
           predictionKeyColumn = 'model_key';
           if (forecastInput?.model_can_serve && forecastInput.active_model_id === serverEstimation.modelRevisionId) {
@@ -749,9 +746,7 @@ async function executeTrackerCommand(db, identity, envelope, channel, nowMs) {
       write = await db
         .prepare(
           `WITH source AS (${input.stepId?
-            `SELECT json_array(coalesce((SELECT max(version) FROM atlm_step_activations WHERE owner_id=?1),0),
-              (SELECT h.valid FROM atlm_step_activations a JOIN atlm_step_model_health h ON h.owner_id=a.owner_id AND h.id=a.model_id
-               WHERE a.owner_id=?1 ORDER BY version DESC LIMIT 1)) AS snapshot_key
+            `SELECT coalesce((SELECT max(version) FROM atlm_step_activations WHERE owner_id=?1),0) AS snapshot_key
               FROM plans p WHERE p.owner_id=?1 AND p.plan_id=?2
                 AND (EXISTS (SELECT 1 FROM atlm_plan_settings WHERE owner_id=?1 AND plan_id=?2 AND observation_unit='STEP')
                      OR (p.first_started_at IS NOT NULL AND ?3=1))`:
@@ -1055,11 +1050,17 @@ async function executeCommand(db, identity, envelope, channel, nowMs) {
     if (firstStart && startSettings.observationUnit==='STEP') {
       const current=await plannedStepForecast(db,identity.ownerId,planId,startSettings,nowMs);
       const ready=current.assessmentReadiness.status==='READY';
-      statement=db.prepare(`${insertReceipt} SELECT ?,?,?,?,?,?,?,?,?,?,CASE WHEN
+      // Source freshness is recorded at capture time. Only an activation change can change the fitted model.
+      statement = db.prepare(`${insertReceipt} SELECT ?,?,?,?,?,?,?,?,?,
+        json_replace(?, '$.stepStart.sourceValid', json((
+          SELECT CASE h.valid WHEN 1 THEN 'true' ELSE 'false' END
+          FROM atlm_step_activations a JOIN atlm_step_model_health h ON h.owner_id=a.owner_id AND h.id=a.model_id
+          WHERE a.owner_id=? ORDER BY a.version DESC LIMIT 1
+        ))), CASE WHEN
         (SELECT version FROM plans WHERE owner_id=? AND plan_id=?)<>? THEN 'VERSION_CONFLICT' ELSE ? END,?,?`)
-        .bind(...receiptValues,JSON.stringify(ready?{...payload,stepStart:current.snapshot}:payload),
-          identity.ownerId,planId,envelope.expectedVersion,ready?'PENDING':current.assessmentReadiness.code,
-          ready?null:JSON.stringify({assessmentReadiness:current.assessmentReadiness}),nowMs);
+        .bind(...receiptValues, JSON.stringify(ready ? {...payload, stepStart: current.snapshot} : payload),
+          identity.ownerId, identity.ownerId, planId, envelope.expectedVersion, ready ? 'PENDING' : current.assessmentReadiness.code,
+          ready ? null : JSON.stringify({assessmentReadiness: current.assessmentReadiness}), nowMs);
     } else if (firstStart) {
       let current;
       try {
