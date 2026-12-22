@@ -245,7 +245,7 @@ function atlmSum(values) {
   return sum;
 }
 
-function atlmQr(matrix, target) {
+function atlmQr(matrix, target, { dropDependentColumns = false } = {}) {
   const n = matrix.length,
     p = matrix[0].length;
   const a = matrix.map((row) => Float64Array.from(row)),
@@ -292,18 +292,29 @@ function atlmQr(matrix, target) {
     a[k][k] = alpha;
     for (let i = k + 1; i < n; i++) a[i][k] = 0;
   }
-  const rankTolerance =
-    Number.EPSILON * Math.max(n, p) * Math.max(...a.slice(0, p).map((row, i) => Math.abs(row[i])));
-  const rank = a.slice(0, p).filter((row, i) => Math.abs(row[i]) > rankTolerance).length;
-  if (rank !== p) return { rank, rankTolerance, coefficients: null };
-  const pivoted = new Float64Array(p),
+  const diagonal = a.slice(0, p).map((row, i) => Math.abs(row[i]));
+  const rankTolerance = Number.EPSILON * Math.max(n, p) * Math.max(...diagonal);
+  const rank = diagonal.filter((value) => value > rankTolerance).length;
+  const basis = rank < p && dropDependentColumns ? permutation.slice(0, rank) : null;
+  // Back substitution uses the leading independent block, including the intercept.
+  if (
+    rank !== p &&
+    (!basis?.includes(0) || diagonal.slice(0, rank).some((value) => value <= rankTolerance))
+  )
+    return { rank, rankTolerance, coefficients: null };
+  const pivoted = new Float64Array(rank),
     coefficients = Array(p);
-  for (let i = p - 1; i >= 0; i--) {
+  for (let i = rank - 1; i >= 0; i--) {
     let residual = y[i];
-    for (let j = i + 1; j < p; j++) residual -= a[i][j] * pivoted[j];
+    for (let j = i + 1; j < rank; j++) residual -= a[i][j] * pivoted[j];
     pivoted[i] = residual / a[i][i];
   }
-  for (let i = 0; i < p; i++) coefficients[permutation[i]] = pivoted[i] / scales[permutation[i]];
+  for (let i = 0; i < rank; i++) coefficients[permutation[i]] = pivoted[i] / scales[permutation[i]];
+  if (basis) {
+    const keptColumns = basis.sort((a, b) => a - b);
+    const keptCoefficients = keptColumns.map((index) => coefficients[index]);
+    return { rank, rankTolerance, coefficients: keptCoefficients, keptColumns };
+  }
   return { rank, rankTolerance, coefficients };
 }
 
@@ -1806,6 +1817,10 @@ function v4ColumnFingerprint(values) {
   return fingerprint;
 }
 
+function v4ColumnDescriptor({ kind, field, level }) {
+  return kind === 'category' ? { kind, field, level } : { kind, field };
+}
+
 function fitAtlmV4Preprocessor(featureRows, { forOls = false } = {}) {
   if (!Array.isArray(featureRows) || !featureRows.length)
     return atlmUnavailable('INSUFFICIENT_DATA');
@@ -1903,7 +1918,7 @@ function fitAtlmV4Preprocessor(featureRows, { forOls = false } = {}) {
     const scale = Math.sqrt(atlmSum(offsets.map((value) => (value - center) ** 2)) / values.length);
     manifest.columns.push({ ...candidate, origin, center, scale });
   }
-  return { status: 'AVAILABLE', manifest };
+  return { status: 'AVAILABLE', manifest, candidates };
 }
 
 function encodeAtlmV4Features(features, manifest) {
@@ -1970,11 +1985,7 @@ function encodeAtlmV4Features(features, manifest) {
   }
   const actualColumns = [...manifest.columns, ...manifest.droppedColumns].map((column) => {
     if (!isPlainRecord(column)) return 'invalid';
-    return canonical(
-      column.kind === 'category'
-        ? { kind: column.kind, field: column.field, level: column.level }
-        : { kind: column.kind, field: column.field },
-    );
+    return canonical(v4ColumnDescriptor(column));
   });
   const canonicalIndex = new Map(expectedColumns.map((column, index) => [column, index]));
   const inOrder = (columns) =>
@@ -2105,9 +2116,18 @@ async function fitAtlmV4Regression(rows, engine, { ridgeLambda = ATLM_DEFAULT_RI
     p = matrix[0].length;
   const target = sorted.map((row) => Math.log1p(row.actualMs / ATLM_MS_PER_MINUTE));
   if (engine === 'OLS' && p > n) return atlmUnavailable('INSUFFICIENT_DATA', { sampleCount: n, p });
-  const raw = atlmQr(matrix, target);
-  if (engine === 'OLS' && raw.rank !== p)
+  const raw = atlmQr(matrix, target, { dropDependentColumns: engine === 'OLS' });
+  if (engine === 'OLS' && !raw.coefficients)
     return atlmUnavailable('RANK_DEFICIENT', { sampleCount: n, p, rank: raw.rank });
+  if (raw.keptColumns) {
+    const { manifest, candidates } = preprocessor;
+    const kept = new Set(raw.keptColumns);
+    manifest.columns = manifest.columns.filter((_, index) => kept.has(index + 1));
+    const keptDescriptors = new Set(
+      manifest.columns.map((column) => canonical(v4ColumnDescriptor(column))),
+    );
+    manifest.droppedColumns = candidates.filter((column) => !keptDescriptors.has(canonical(column)));
+  }
   let solved = raw;
   if (engine === 'RIDGE' && p > 1) {
     const penaltyWeight = Math.sqrt(n * ridgeLambda);
@@ -2131,7 +2151,7 @@ async function fitAtlmV4Regression(rows, engine, { ridgeLambda = ATLM_DEFAULT_RI
     featureSchemaVersion: 'agent-task-v4',
     metric,
     n,
-    p,
+    p: solved.coefficients.length,
     rank: raw.rank,
     preprocessor: preprocessor.manifest,
     coefficients: solved.coefficients,

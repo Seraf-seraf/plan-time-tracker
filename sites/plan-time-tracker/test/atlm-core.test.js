@@ -58,11 +58,26 @@ test('OLS keeps the first of two exact duplicates and can use both when they div
   assert.ok(refit.artifact.preprocessor.columns.some(column => column.field === 'contracts.API'));
 });
 
-test('OLS reports rank deficiency for distinct but complementary predictors', async () => {
-  const samples = rows().map((row, i) => ({ ...row, features: features({
+test('OLS drops a dependent predictor and preserves forecasts after serialization', async () => {
+  const samples = rows(12, i => 60000 * (1 + i % 2)).map((row, i) => ({ ...row, features: features({
     'verificationKinds.UNIT': i % 2, 'verificationKinds.UI_E2E': 1 - i % 2,
   }) }));
-  assert.equal((await fitAtlmOls(samples)).reason, "RANK_DEFICIENT");
+  const fit = await fitAtlmOls(samples);
+  assert.equal(fit.status, 'AVAILABLE', JSON.stringify(fit));
+  assert.equal(fit.artifact.p, 2);
+  assert.equal(fit.artifact.rank, 2);
+  assert.equal(fit.artifact.manifest.length, samples.length);
+  const { columns, droppedColumns } = fit.artifact.preprocessor;
+  assert.equal(columns.length, 1);
+  const fields = ['verificationKinds.UI_E2E', 'verificationKinds.UNIT'];
+  assert.ok(fields.includes(columns[0].field));
+  const excluded = fields.find(field => field !== columns[0].field);
+  assert.ok(droppedColumns.some(column => column.field === excluded && column.kind === 'ordinal'));
+  assert.deepEqual(await fitAtlmOls([...samples].reverse()), fit);
+  const restored = JSON.parse(JSON.stringify(fit.artifact));
+  for (const sample of samples) {
+    assert.equal(predictAtlmOls(restored, sample.features).pointMs, sample.actualMs);
+  }
 });
 
 test("unknown additional facts remain usable and invalid input is rejected", async () => {
